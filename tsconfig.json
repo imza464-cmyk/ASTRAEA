@@ -17,10 +17,7 @@
     "importHelpers": true,
     "experimentalDecorators": true,
     "useDefineForClassFields": false,
-    "types": ["dom-speech-recognition", "node"],
-    "paths": {
-      "rapier3d": ["./node_modules/@dimforge/rapier3d-simd-compat/rapier"]
-    }
+    "types": ["dom-speech-recognition", "node"]
   },
   "include": ["src/**/*.ts"]
 }

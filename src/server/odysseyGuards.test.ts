@@ -6,7 +6,8 @@ import {
   isAllowedSameOriginRequest,
   sanitizeShortText,
   shouldFailoverModel,
-} from './odysseyGuards';
+  shouldTrustProxy,
+} from './odysseyGuards.ts';
 
 test('clampInt rejects NaN, Infinity, booleans, and clamps out-of-range numbers', () => {
   assert.equal(clampInt(NaN, 1, 5, 1), 1);
@@ -27,9 +28,21 @@ test('sanitizeShortText strips control chars, collapses whitespace, and caps len
 
 test('shouldFailoverModel triggers for both transient 503 overload and 404 model not found errors', () => {
   assert.equal(shouldFailoverModel(new Error('503 UNAVAILABLE: high demand')), true);
-  assert.equal(shouldFailoverModel(new Error('404 NOT_FOUND: model gemini-4-hydrogen is not found')), true);
+  assert.equal(
+    shouldFailoverModel(new Error('404 NOT_FOUND: model gemini-4-hydrogen is not found')),
+    true,
+  );
   assert.equal(shouldFailoverModel(new Error('401 API_KEY_INVALID')), false);
   assert.equal(shouldFailoverModel(new Error('429 RESOURCE_EXHAUSTED')), false);
+});
+
+test('shouldTrustProxy defaults to false locally and honors TRUST_PROXY or Cloud Run K_SERVICE', () => {
+  assert.equal(shouldTrustProxy({}), false);
+  assert.equal(shouldTrustProxy({ trustProxy: 'true' }), true);
+  assert.equal(shouldTrustProxy({ trustProxy: '1' }), true);
+  assert.equal(shouldTrustProxy({ kService: 'astraea-web' }), true);
+  assert.equal(shouldTrustProxy({ kService: 'astraea-web', trustProxy: 'false' }), false);
+  assert.equal(shouldTrustProxy({ kService: 'astraea-web', trustProxy: '0' }), false);
 });
 
 test('isAllowedSameOriginRequest permits matching host/forwardedHost and rejects cross-site origins', () => {
@@ -52,8 +65,8 @@ test('isAllowedSameOriginRequest permits matching host/forwardedHost and rejects
   assert.equal(isAllowedSameOriginRequest({ host: 'localhost:3000' }), true);
 });
 
-test('SlidingWindowRateLimiter blocks requests over quota and recovers after window expires', () => {
-  const limiter = new SlidingWindowRateLimiter(3, 60_000);
+test('SlidingWindowRateLimiter blocks over quota, recovers after window, and strictly caps bucket memory', () => {
+  const limiter = new SlidingWindowRateLimiter(3, 60_000, 4);
   const t0 = 1_000_000;
 
   assert.equal(limiter.check('1.2.3.4', t0).allowed, true);
@@ -67,6 +80,12 @@ test('SlidingWindowRateLimiter blocks requests over quota and recovers after win
 
   // Separate client IP is unaffected
   assert.equal(limiter.check('9.9.9.9', t0 + 3000).allowed, true);
+
+  // Flooding unique keys within the same window never exceeds maxBuckets (4)
+  for (let i = 0; i < 20; i++) {
+    limiter.check(`spoof-${i}`, t0 + 4000 + i);
+  }
+  assert.ok(limiter.bucketCount <= 4);
 
   // After window passes, original client is allowed again
   assert.equal(limiter.check('1.2.3.4', t0 + 61_000).allowed, true);

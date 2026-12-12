@@ -37,6 +37,19 @@ export function shouldFailoverModel(err: unknown): boolean {
   return /404|NOT_FOUND|not found|unsupported model|model.*not available/i.test(msg);
 }
 
+/**
+ * Determines whether Express should trust a single upstream reverse proxy
+ * (`X-Forwarded-For`). Defaults to `false` for direct/local deployments so
+ * clients cannot spoof `X-Forwarded-For` to bypass IP rate limits. Automatically
+ * activates on Cloud Run (`K_SERVICE`) unless explicitly disabled via `TRUST_PROXY=0|false`.
+ */
+export function shouldTrustProxy(env: { trustProxy?: string; kService?: string }): boolean {
+  const explicit = env.trustProxy?.trim().toLowerCase();
+  if (explicit === '1' || explicit === 'true') return true;
+  if (explicit === '0' || explicit === 'false') return false;
+  return Boolean(env.kService?.trim());
+}
+
 export interface OriginCheckHeaders {
   origin?: string;
   host?: string;
@@ -83,7 +96,8 @@ export interface RateLimitResult {
 
 /**
  * Lightweight in-memory sliding-window rate limiter keyed by client IP/route
- * with bounded bucket cleanup so memory stays flat under load.
+ * with strict max-bucket eviction (expired first, then oldest entries) so memory
+ * stays strictly bounded even under high-cardinality IP floods.
  */
 export class SlidingWindowRateLimiter {
   private readonly maxRequests: number;
@@ -94,7 +108,11 @@ export class SlidingWindowRateLimiter {
   constructor(maxRequests: number, windowMs: number, maxBuckets = 2000) {
     this.maxRequests = Math.max(1, maxRequests);
     this.windowMs = Math.max(1000, windowMs);
-    this.maxBuckets = Math.max(50, maxBuckets);
+    this.maxBuckets = Math.max(1, maxBuckets);
+  }
+
+  get bucketCount(): number {
+    return this.buckets.size;
   }
 
   check(key: string, now = Date.now()): RateLimitResult {
@@ -103,6 +121,8 @@ export class SlidingWindowRateLimiter {
     const recent = existing.filter((ts) => ts > cutoff);
 
     if (recent.length >= this.maxRequests) {
+      // Refresh insertion order so actively blocked clients stay tracked
+      this.buckets.delete(key);
       this.buckets.set(key, recent);
       const oldest = recent[0] ?? now;
       const retryAfterMs = Math.max(1000, oldest + this.windowMs - now);
@@ -114,6 +134,7 @@ export class SlidingWindowRateLimiter {
     }
 
     recent.push(now);
+    this.buckets.delete(key);
     this.buckets.set(key, recent);
     this.pruneIfNeeded(cutoff);
 
@@ -126,6 +147,8 @@ export class SlidingWindowRateLimiter {
 
   private pruneIfNeeded(cutoff: number): void {
     if (this.buckets.size <= this.maxBuckets) return;
+
+    // Pass 1: delete expired buckets
     for (const [k, timestamps] of this.buckets.entries()) {
       const fresh = timestamps.filter((ts) => ts > cutoff);
       if (fresh.length === 0) {
@@ -133,7 +156,13 @@ export class SlidingWindowRateLimiter {
       } else {
         this.buckets.set(k, fresh);
       }
+      if (this.buckets.size <= this.maxBuckets) return;
+    }
+
+    // Pass 2: hard cap via oldest-entry eviction so memory can never grow unbounded
+    for (const k of this.buckets.keys()) {
       if (this.buckets.size <= this.maxBuckets) break;
+      this.buckets.delete(k);
     }
   }
 }

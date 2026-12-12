@@ -25,8 +25,8 @@ import {
   tickRunTimers,
   togglePause,
   travelToRealm,
-} from './spaceRules';
-import { normalizeJoystickVector } from './inputHub';
+} from './spaceRules.ts';
+import { normalizeJoystickVector } from './inputHub.ts';
 
 test('state lifecycle transitions title -> playing -> paused -> playing -> title', () => {
   let state = createInitialRunState(500);

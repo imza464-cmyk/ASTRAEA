@@ -11,6 +11,7 @@ import {
   isTransientOverloadError,
   sanitizeShortText,
   shouldFailoverModel,
+  shouldTrustProxy,
 } from './src/server/odysseyGuards.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -20,9 +21,15 @@ const GEMINI_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash';
 const PORT = clampInt(process.env.PORT, 1, 65535, 3000);
 const HOST = sanitizeShortText(process.env.HOST, 64) || '0.0.0.0';
+const TRUST_PROXY_ENABLED = shouldTrustProxy({
+  trustProxy: process.env.TRUST_PROXY,
+  kService: process.env.K_SERVICE,
+});
 
 const narrateLimiter = new SlidingWindowRateLimiter(18, 60_000);
 const commsLimiter = new SlidingWindowRateLimiter(12, 60_000);
+const globalNarrateLimiter = new SlidingWindowRateLimiter(90, 60_000, 4);
+const globalCommsLimiter = new SlidingWindowRateLimiter(60, 60_000, 4);
 
 interface NarrateRequestBody {
   eventType?: string;
@@ -166,7 +173,9 @@ function extractApiErrorMessage(err: unknown): { status: number; message: string
 }
 
 function getClientKey(req: Request): string {
-  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const ip = TRUST_PROXY_ENABLED
+    ? req.ip || req.socket?.remoteAddress || 'unknown'
+    : req.socket?.remoteAddress || 'unknown';
   return ip.slice(0, 64);
 }
 
@@ -175,7 +184,7 @@ function verifySameOrigin(req: Request, res: Response, next: NextFunction): void
     origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
     host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
     forwardedHost:
-      typeof req.headers['x-forwarded-host'] === 'string'
+      TRUST_PROXY_ENABLED && typeof req.headers['x-forwarded-host'] === 'string'
         ? req.headers['x-forwarded-host']
         : undefined,
   });
@@ -188,14 +197,26 @@ function verifySameOrigin(req: Request, res: Response, next: NextFunction): void
   next();
 }
 
-function createRateLimitMiddleware(limiter: SlidingWindowRateLimiter) {
+function createRateLimitMiddleware(
+  perClientLimiter: SlidingWindowRateLimiter,
+  globalLimiter: SlidingWindowRateLimiter,
+) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const result = limiter.check(getClientKey(req));
-    res.setHeader('X-RateLimit-Remaining', String(result.remaining));
-    if (!result.allowed) {
-      res.setHeader('Retry-After', String(result.retryAfterSec));
+    const clientResult = perClientLimiter.check(getClientKey(req));
+    res.setHeader('X-RateLimit-Remaining', String(clientResult.remaining));
+    if (!clientResult.allowed) {
+      res.setHeader('Retry-After', String(clientResult.retryAfterSec));
       res.status(429).json({
-        error: `Çok fazla telsiz isteği gönderildi. Lütfen ${result.retryAfterSec} saniye bekleyip tekrar deneyin.`,
+        error: `Çok fazla telsiz isteği gönderildi. Lütfen ${clientResult.retryAfterSec} saniye bekleyip tekrar deneyin.`,
+      });
+      return;
+    }
+
+    const globalResult = globalLimiter.check('global');
+    if (!globalResult.allowed) {
+      res.setHeader('Retry-After', String(globalResult.retryAfterSec));
+      res.status(429).json({
+        error: `Sunucu telsiz hattı şu anda çok yoğun. Lütfen ${globalResult.retryAfterSec} saniye sonra tekrar deneyin.`,
       });
       return;
     }
@@ -205,7 +226,7 @@ function createRateLimitMiddleware(limiter: SlidingWindowRateLimiter) {
 
 async function createApp(): Promise<express.Express> {
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', TRUST_PROXY_ENABLED ? 1 : false);
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/odyssey/status', (_req: Request, res: Response) => {
@@ -219,7 +240,7 @@ async function createApp(): Promise<express.Express> {
   app.post(
     '/api/odyssey/narrate',
     verifySameOrigin,
-    createRateLimitMiddleware(narrateLimiter),
+    createRateLimitMiddleware(narrateLimiter, globalNarrateLimiter),
     async (req: Request, res: Response) => {
       try {
         const body = (req.body ?? {}) as NarrateRequestBody;
@@ -302,7 +323,7 @@ async function createApp(): Promise<express.Express> {
   app.post(
     '/api/odyssey/comms',
     verifySameOrigin,
-    createRateLimitMiddleware(commsLimiter),
+    createRateLimitMiddleware(commsLimiter, globalCommsLimiter),
     async (req: Request, res: Response) => {
       try {
         const body = (req.body ?? {}) as CommsRequestBody;

@@ -9,7 +9,7 @@ import {
   getOdysseyProgressRatio,
   recordPlanetOrbitVisit,
   syncOdysseyProgress,
-} from './odysseyStory';
+} from './odysseyStory.ts';
 
 test('Odyssey defines 5 sequential chapters spanning all 4 Milky Way realms', () => {
   assert.equal(ODYSSEY_CHAPTERS.length, 5);
