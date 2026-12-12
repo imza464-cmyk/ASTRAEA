@@ -118,6 +118,11 @@ export class HudController {
   private aiWaypointEl!: HTMLElement;
   private aiWaypointLabelEl!: HTMLElement;
   private aiWaypointDistEl!: HTMLElement;
+  private orbitGuideEl!: HTMLElement;
+  private orbitGuideLabelEl!: HTMLElement;
+  private orbitGuideDistEl!: HTMLElement;
+  private orbitGuideFillEl!: HTMLElement;
+  private lastOrbitGuideKey = '';
   private lastOdysseyState: OdysseyState | null = null;
 
   // ASTRAEA-IX Gemini Co-Pilot slide-out comms drawer
@@ -283,6 +288,15 @@ export class HudController {
           <div class="hud-ai-waypoint hidden" data-ai-waypoint="true" role="status" aria-live="polite">
             <span class="hud-ai-waypoint-label" data-ai-waypoint-label="true">◈ ROTA KİLİDİ</span>
             <span class="hud-ai-waypoint-dist" data-ai-waypoint-dist="true">—</span>
+          </div>
+          <div class="hud-orbit-guide hidden" data-orbit-guide="true" role="status" aria-live="polite">
+            <div class="hud-orbit-guide-row">
+              <span class="hud-orbit-guide-label" data-orbit-guide-label="true">◎ YÖRÜNGE</span>
+              <span class="hud-orbit-guide-dist" data-orbit-guide-dist="true">—</span>
+            </div>
+            <div class="hud-orbit-guide-track">
+              <div class="hud-orbit-guide-fill" data-orbit-guide-fill="true"></div>
+            </div>
           </div>
         </div>
 
@@ -485,6 +499,10 @@ export class HudController {
     this.aiWaypointEl = this.root.querySelector('[data-ai-waypoint]')!;
     this.aiWaypointLabelEl = this.root.querySelector('[data-ai-waypoint-label]')!;
     this.aiWaypointDistEl = this.root.querySelector('[data-ai-waypoint-dist]')!;
+    this.orbitGuideEl = this.root.querySelector('[data-orbit-guide]')!;
+    this.orbitGuideLabelEl = this.root.querySelector('[data-orbit-guide-label]')!;
+    this.orbitGuideDistEl = this.root.querySelector('[data-orbit-guide-dist]')!;
+    this.orbitGuideFillEl = this.root.querySelector('[data-orbit-guide-fill]')!;
 
     this.commsDrawerEl = this.root.querySelector('[data-comms-drawer]')!;
     this.commsStatusTextEl = this.root.querySelector('[data-comms-status]')!;
@@ -904,8 +922,8 @@ export class HudController {
     this.odysseyChapterTitleEl.textContent = def.title;
     this.odysseyBranchEl.textContent =
       odyssey.decodedAiSignals > 0
-        ? `${branchDef.badge} · ${odyssey.decodedAiSignals} AI SİNYAL`
-        : branchDef.badge;
+        ? `${branchDef.badge} · ${odyssey.visitedPlanetTotal} YÖRÜNGE · ${odyssey.decodedAiSignals} AI`
+        : `${branchDef.badge} · ${odyssey.visitedPlanetTotal} YÖRÜNGE`;
     this.odysseyBranchEl.style.color = branchDef.colorCss;
     this.odysseyObjectiveEl.textContent = objective;
     this.odysseyProgressFillEl.style.transform = `scaleX(${ratio.toFixed(3)})`;
@@ -933,6 +951,39 @@ export class HudController {
         ? `${Math.max(0, Math.round(distanceMeters))} m`
         : 'KİLİTLİ';
     document.body.dataset.aiWaypoint = label;
+  }
+
+  updateOrbitApproach(
+    info: {
+      planetName: string;
+      remainingMeters: number;
+      inScanRange: boolean;
+      progress: number;
+    } | null,
+  ): void {
+    if (!info) {
+      if (this.lastOrbitGuideKey !== '') {
+        this.lastOrbitGuideKey = '';
+        this.orbitGuideEl.classList.add('hidden');
+        document.body.dataset.orbitTarget = '';
+      }
+      return;
+    }
+
+    const meters = Math.max(0, Math.round(info.remainingMeters));
+    const pct = Math.round(Math.max(0, Math.min(1, info.progress)) * 100);
+    const key = `${info.planetName}|${meters}|${info.inScanRange ? 1 : 0}|${pct}`;
+    if (key === this.lastOrbitGuideKey) return;
+    this.lastOrbitGuideKey = key;
+
+    this.orbitGuideEl.classList.remove('hidden');
+    this.orbitGuideEl.classList.toggle('scan-ready', info.inScanRange);
+    this.orbitGuideLabelEl.textContent = `◎ ${info.planetName} YÖRÜNGESİ`;
+    this.orbitGuideDistEl.textContent = info.inScanRange
+      ? `${meters} m · TARA`
+      : `${meters} m KALDI`;
+    this.orbitGuideFillEl.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
+    document.body.dataset.orbitTarget = `${info.planetName}:${meters}`;
   }
 
   showOdysseyChoiceModal(choice: OdysseyChoicePrompt): void {

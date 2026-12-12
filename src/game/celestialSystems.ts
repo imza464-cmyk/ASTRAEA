@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getPlanetOrbitCaptureRadius } from './odysseyStory';
 import type { RealmId } from './spaceRules';
 
 export type PlanetKind = 'gasGiant' | 'terran' | 'ice' | 'magma' | 'desert' | 'amethyst';
@@ -19,6 +20,7 @@ export interface PlanetBodyInfo {
   position: THREE.Vector3;
   radius: number;
   colorCss: string;
+  orbitRingMat?: THREE.MeshBasicMaterial;
 }
 
 export interface RealmSolarSystem {
@@ -1020,12 +1022,35 @@ function addPlanetToSystem(
   const planetGroup = new THREE.Group();
   const planetCenter = new THREE.Vector3(...spec.position);
   planetGroup.position.copy(planetCenter);
+
+  // Subtle glowing 3D orbital entry boundary ring showing where orbit capture triggers
+  const orbitEntryRadius = getPlanetOrbitCaptureRadius(spec.radius);
+  const orbitRingGeo = new THREE.TorusGeometry(
+    orbitEntryRadius,
+    Math.max(1.3, spec.radius * 0.011),
+    8,
+    96,
+  );
+  const orbitRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38f2d4,
+    transparent: true,
+    opacity: 0.3,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const orbitRingMesh = new THREE.Mesh(orbitRingGeo, orbitRingMat);
+  orbitRingMesh.rotation.x = Math.PI * 0.48;
+  orbitRingMesh.rotation.y = (spec.axialTilt ?? 0) * 0.65;
+  planetGroup.add(orbitRingMesh);
+  disposables.push(orbitRingGeo, orbitRingMat);
+
   planetBodies.push({
     name: spec.name,
     kind: spec.kind,
     position: planetCenter.clone(),
     radius: spec.radius,
     colorCss: hexToCssColor(spec.atmoColor),
+    orbitRingMat,
   });
 
   // Exact physical direction from this planet toward the realm's primary star!

@@ -5,10 +5,13 @@ import {
   applyAiBranchInfluence,
   applyOdysseyChoice,
   createInitialOdysseyState,
+  evaluateOrbitApproach,
   getAllVisitedPlanetNames,
   getOdysseyBranchDef,
   getOdysseyObjectiveText,
   getOdysseyProgressRatio,
+  getPlanetOrbitCaptureRadius,
+  getPlanetOrbitScanRadius,
   recordAiSignalDecoded,
   recordPlanetOrbitVisit,
   setOdysseyAiWaypoint,
@@ -178,5 +181,33 @@ test('ASTRAEA-IX comms directives shift Odyssey branch, lock waypoints, and trac
   state = recordAiSignalDecoded(state);
   assert.equal(state.decodedAiSignals, 1);
   assert.equal(state.activeAiWaypoint, null);
+});
+
+test('evaluateOrbitApproach computes capture radius, scanner-orbit range, and remaining distance accurately', () => {
+  // Yeni Gaia has radius 185 -> capture at ~471.75m, scan capture at ~629m
+  const capture = getPlanetOrbitCaptureRadius(185);
+  const scan = getPlanetOrbitScanRadius(185);
+  assert.ok(capture > 450 && capture < 500);
+  assert.ok(scan > 600);
+
+  // At 565m (right where a playtester felt close to Yeni Gaia): within scan range & guide range!
+  const mid = evaluateOrbitApproach(565, 185);
+  assert.equal(mid.inOrbit, false);
+  assert.equal(mid.inScanRange, true);
+  assert.equal(mid.withinGuideRange, true);
+  assert.ok(mid.remainingToOrbit > 80 && mid.remainingToOrbit < 110);
+  assert.ok(mid.progress > 0.7 && mid.progress < 1);
+
+  // Inside capture radius -> inOrbit = true, remaining = 0, progress = 1
+  const inside = evaluateOrbitApproach(440, 185);
+  assert.equal(inside.inOrbit, true);
+  assert.equal(inside.remainingToOrbit, 0);
+  assert.equal(inside.progress, 1);
+
+  // Far away -> outside guide range (185 * 7.8 = 1443m)
+  const far = evaluateOrbitApproach(1700, 185);
+  assert.equal(far.withinGuideRange, false);
+  assert.equal(far.inScanRange, false);
+  assert.equal(far.progress, 0);
 });
 

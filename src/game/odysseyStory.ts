@@ -407,6 +407,60 @@ export function getAllVisitedPlanetNames(state: OdysseyState): string[] {
   ];
 }
 
+export interface OrbitApproachMetrics {
+  captureRadius: number;
+  scanRadius: number;
+  guideRadius: number;
+  remainingToOrbit: number;
+  inOrbit: boolean;
+  inScanRange: boolean;
+  withinGuideRange: boolean;
+  progress: number;
+}
+
+/**
+ * Orbital entry radius around a planet center (generous enough to match
+ * visual proximity around giant procedural planets).
+ */
+export function getPlanetOrbitCaptureRadius(planetRadius: number): number {
+  return planetRadius * 2.55;
+}
+
+/**
+ * Outer orbital telemetry radius where triggering the Cosmic Scanner pulse
+ * can also lock and discover the planet's orbit.
+ */
+export function getPlanetOrbitScanRadius(planetRadius: number): number {
+  return planetRadius * 3.4;
+}
+
+/**
+ * Computes pure orbital approach guidance metrics for the HUD & 3D ring.
+ */
+export function evaluateOrbitApproach(
+  distanceToCenter: number,
+  planetRadius: number,
+): OrbitApproachMetrics {
+  const safeRadius = Math.max(1, planetRadius);
+  const captureRadius = getPlanetOrbitCaptureRadius(safeRadius);
+  const scanRadius = getPlanetOrbitScanRadius(safeRadius);
+  const guideRadius = safeRadius * 7.8;
+  const remainingToOrbit = Math.max(0, distanceToCenter - captureRadius);
+  const span = Math.max(1, guideRadius - captureRadius);
+  const progress = Math.max(0, Math.min(1, 1 - remainingToOrbit / span));
+
+  return {
+    captureRadius,
+    scanRadius,
+    guideRadius,
+    remainingToOrbit,
+    inOrbit: distanceToCenter <= captureRadius,
+    inScanRange: distanceToCenter <= scanRadius,
+    withinGuideRange: distanceToCenter <= guideRadius,
+    progress,
+  };
+}
+
 function isChapterMet(state: OdysseyState, chapter: OdysseyChapterNumber, mode: GameMode): boolean {
   switch (chapter) {
     case 1: {

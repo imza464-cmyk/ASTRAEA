@@ -8,6 +8,7 @@ import {
   createRealmSolarSystem,
   disposeRealmSolarSystem,
   updateRealmSolarSystem,
+  type PlanetBodyInfo,
   type RealmSolarSystem,
 } from './celestialSystems';
 import {
@@ -71,6 +72,7 @@ import {
   applyAiBranchInfluence,
   applyOdysseyChoice,
   createInitialOdysseyState,
+  evaluateOrbitApproach,
   getAllVisitedPlanetNames,
   getOdysseyBranchDef,
   getOdysseyChapterDef,
@@ -1255,9 +1257,19 @@ export class SpaceAdventureScript extends xb.Script {
     }
     this.shipPos.y = THREE.MathUtils.clamp(this.shipPos.y, -680, 680);
 
-    // Planetary atmosphere skimming cushion & orbital discovery HUD + Odyssey chapter hook
+    // Planetary atmosphere skimming cushion, 3D orbit ring feedback, live approach HUD & Odyssey orbit capture
     const activeSolar = this.solarSystems[this.state.realm];
+    const visitedInRealm = this.odyssey.visitedPlanetsByRealm[this.state.realm] ?? [];
+    let nearestOrbitGuide: {
+      planetName: string;
+      remainingMeters: number;
+      inScanRange: boolean;
+      progress: number;
+    } | null = null;
+    let nearestOrbitRemaining = Infinity;
+
     if (activeSolar) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsedClock * 3.1);
       for (const planet of activeSolar.planetBodies) {
         const dPlanet = this.shipPos.distanceTo(planet.position);
         const skimRadius = planet.radius + 22;
@@ -1269,27 +1281,36 @@ export class SpaceAdventureScript extends xb.Script {
           this.shipVel.addScaledVector(_v2, 26);
           this.shieldFlashTimer = Math.max(this.shieldFlashTimer, 0.22);
         }
-        if (dPlanet < planet.radius * 1.95 && this.lastVisitedPlanetName !== planet.name) {
-          this.lastVisitedPlanetName = planet.name;
-          this.sound.playDiscoveryChime();
-          this.hud.showBanner(`${planet.name} YÖRÜNGESİNE GİRİLDİ`, 3200);
-          const orbitRes = recordPlanetOrbitVisit(
-            this.odyssey,
-            this.state.realm,
-            planet.name,
-            this.state.mode,
-          );
-          if (orbitRes.firstTimeForPlanet) {
-            this.applyOdysseyTransition(orbitRes);
-            void this.triggerGeminiNarration({
-              eventType: 'planet_orbit',
-              targetName: planet.name,
-              targetKind: planet.kind,
-            });
+
+        const alreadyVisited = visitedInRealm.includes(planet.name);
+        const approach = evaluateOrbitApproach(dPlanet, planet.radius);
+
+        if (planet.orbitRingMat) {
+          if (alreadyVisited) {
+            planet.orbitRingMat.color.setHex(0x2ce6a8);
+            planet.orbitRingMat.opacity = 0.13;
+          } else {
+            planet.orbitRingMat.color.setHex(approach.inScanRange ? 0xffd166 : 0x38f2d4);
+            planet.orbitRingMat.opacity = approach.inScanRange
+              ? 0.36 + pulse * 0.22
+              : 0.22 + pulse * 0.16;
           }
+        }
+
+        if (approach.inOrbit && (!alreadyVisited || this.lastVisitedPlanetName !== planet.name)) {
+          this.enterPlanetOrbit(planet, false);
+        } else if (!alreadyVisited && approach.withinGuideRange && approach.remainingToOrbit < nearestOrbitRemaining) {
+          nearestOrbitRemaining = approach.remainingToOrbit;
+          nearestOrbitGuide = {
+            planetName: planet.name,
+            remainingMeters: approach.remainingToOrbit,
+            inScanRange: approach.inScanRange,
+            progress: approach.progress,
+          };
         }
       }
     }
+    this.hud.updateOrbitApproach(nearestOrbitGuide);
 
     // Asteroid & crystal spire collision (gentle shield bounce in Explore mode, damage in Combat mode)
     for (const ast of this.asteroidColliders) {
@@ -1503,9 +1524,50 @@ export class SpaceAdventureScript extends xb.Script {
       this.captureAiSignalBeacon();
     }
 
+    // Cosmic Scanner wave can also lock planetary orbital telemetry when flying near a planet
+    const activeSolar = this.solarSystems[this.state.realm];
+    if (activeSolar) {
+      const visitedInRealm = this.odyssey.visitedPlanetsByRealm[this.state.realm] ?? [];
+      for (const planet of activeSolar.planetBodies) {
+        if (visitedInRealm.includes(planet.name)) continue;
+        const distToCenter = this.scannerOrigin.distanceTo(planet.position);
+        const approach = evaluateOrbitApproach(distToCenter, planet.radius);
+        const distToAtmosphere = Math.max(0, distToCenter - planet.radius * 1.15);
+        if (approach.inScanRange && this.scannerRadius >= distToAtmosphere) {
+          this.enterPlanetOrbit(planet, true);
+        }
+      }
+    }
+
     if (this.scannerRadius >= maxRange) {
       this.scannerActive = false;
       this.scannerPulse.mesh.visible = false;
+    }
+  }
+
+  private enterPlanetOrbit(planet: PlanetBodyInfo, viaScanner: boolean): void {
+    this.lastVisitedPlanetName = planet.name;
+    this.sound.playDiscoveryChime();
+    const orbitRes = recordPlanetOrbitVisit(
+      this.odyssey,
+      this.state.realm,
+      planet.name,
+      this.state.mode,
+    );
+    const totalOrbits = orbitRes.state.visitedPlanetTotal;
+    this.hud.showBanner(
+      viaScanner
+        ? `${planet.name} YÖRÜNGESİ TARANDI (${totalOrbits} YÖRÜNGE)`
+        : `${planet.name} YÖRÜNGESİNE GİRİLDİ (${totalOrbits} YÖRÜNGE)`,
+      3400,
+    );
+    if (orbitRes.firstTimeForPlanet) {
+      this.applyOdysseyTransition(orbitRes);
+      void this.triggerGeminiNarration({
+        eventType: 'planet_orbit',
+        targetName: planet.name,
+        targetKind: planet.kind,
+      });
     }
   }
 
