@@ -1,0 +1,6 @@
+{
+  "name": "ASTRAEA: Kozmik Odise",
+  "description": "Samanyolu'nun dört büyük diyarında gezegenlerin yörüngelerini keşfet, 5 bölümlük kozmik odiseyi tamamla ve Gemini destekli ASTRAEA-IX gemi bilinciyle derin uzayda yolculuk yap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,2410 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import * as xb from 'xrblocks';
+import { HudController, type RadarBlip } from './hudController';
+import { InputHub } from './inputHub';
+import { ParticlePool } from './particlePool';
+import {
+  createRealmSolarSystem,
+  disposeRealmSolarSystem,
+  updateRealmSolarSystem,
+  type RealmSolarSystem,
+} from './celestialSystems';
+import {
+  createAsteroidBumpTexture,
+  createAsteroidField,
+  createAstralWispRig,
+  createCosmicWonderMesh,
+  createCrystalSpireField,
+  createEnemyMesh,
+  createHullBumpTexture,
+  createNebulaSkyDome,
+  createPlayerStarship,
+  createPortalSignSprite,
+  createScannerPulseMesh,
+  createSpaceDustField,
+  createStarRelicMesh,
+  createStarfieldPoints,
+  createWarpGateMonument,
+  updatePortalSignSprite,
+  type AsteroidCollider,
+  type AstralWispRig,
+  type CosmicWonderRig,
+  type EnemyMeshRig,
+  type PlayerShipRig,
+  type PortalSignRig,
+  type RelicMeshRig,
+  type ScannerPulseRig,
+  type WarpGateRig,
+} from './proceduralAssets';
+import { SoundEngine } from './soundEngine';
+import {
+  AttackTokenPool,
+  MAX_CONCURRENT_ATTACKERS,
+  TOTAL_RELICS_GOAL,
+  TOTAL_WONDERS_GOAL,
+  applyPlayerDamage,
+  computeFrontArcSpawnPosition,
+  createInitialRunState,
+  enterAscentCore,
+  getRealmConfig,
+  getRealmWonders,
+  isInFrontArc,
+  pickArchetypeForRealm,
+  recordEnemyDestroyed,
+  recordRelicCollected,
+  recordWonderDiscovered,
+  returnToTitle,
+  setGameMode,
+  spheresOverlap,
+  startNewRun,
+  tickRunTimers,
+  togglePause,
+  travelToRealm,
+  type CosmicWonderDef,
+  type EnemyArchetype,
+  type GameMode,
+  type GameRunState,
+  type RealmId,
+} from './spaceRules';
+import {
+  applyOdysseyChoice,
+  createInitialOdysseyState,
+  getAllVisitedPlanetNames,
+  getOdysseyChapterDef,
+  getOdysseyObjectiveText,
+  recordPlanetOrbitVisit,
+  syncOdysseyProgress,
+  type OdysseyChoiceId,
+  type OdysseyState,
+  type OdysseyTransitionResult,
+} from './odysseyStory';
+import {
+  fetchOdysseyStatus,
+  requestOdysseyNarration,
+  sendOdysseyComms,
+  type CommsHistoryEntry,
+  type OdysseyNarratePayload,
+} from '../services/odysseyAiClient';
+
+// Pre-allocated scratch math helpers (zero per-frame GC)
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _camDesiredPos = new THREE.Vector3();
+const _camDesiredLook = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+const BEST_SCORE_STORAGE_KEY = 'astraea_best_score_v1';
+const SECTOR_RADIUS = 3200;
+const ASCENT_GATE_POS = new THREE.Vector3(0, 24, -460);
+
+const REALM_ASTEROID_TINTS: Record<RealmId, readonly number[]> = {
+  helios: [0x6e6873, 0x7c7166, 0x566075, 0x87776a, 0x5c5866],
+  crystal: [0x3d6e6c, 0x4b7d85, 0x325763, 0x5f8f88, 0x2e4a59],
+  forge: [0x593430, 0x6e3b2e, 0x3d2428, 0x7d4632, 0x452725],
+  citadel: [0x554370, 0x695380, 0x78654a, 0x463963, 0x826c48],
+};
+
+const REALM_RELIC_COORDS: Record<RealmId, readonly [number, number, number][]> = {
+  helios: [
+    [96, 12, -148],
+    [-195, -24, -320],
+    [225, 36, -540],
+  ],
+  crystal: [
+    [-112, 18, -162],
+    [215, -28, -365],
+    [-185, 42, -565],
+  ],
+  forge: [
+    [118, -12, -158],
+    [-225, 28, -385],
+    [210, -34, -555],
+  ],
+  citadel: [
+    [-128, 16, -172],
+    [220, 26, -355],
+    [0, -28, -525],
+  ],
+};
+
+interface Projectile {
+  mesh: THREE.Mesh;
+  velocity: THREE.Vector3;
+  life: number;
+  fromPlayer: boolean;
+  damage: number;
+  radius: number;
+}
+
+interface RelicEntity {
+  key: string;
+  rig: RelicMeshRig;
+  collected: boolean;
+  bobPhase: number;
+}
+
+interface RealmPortalEntity {
+  targetRealm: RealmId | 'ascent';
+  label: string;
+  colorHex: number;
+  colorCss: string;
+  position: THREE.Vector3;
+  rig: WarpGateRig;
+  sign: PortalSignRig;
+}
+
+interface WonderEntity {
+  def: CosmicWonderDef;
+  position: THREE.Vector3;
+  rig: CosmicWonderRig;
+  sign: PortalSignRig;
+  discovered: boolean;
+}
+
+interface WispEntity {
+  rig: AstralWispRig;
+  center: THREE.Vector3;
+  radiusX: number;
+  radiusZ: number;
+  speed: number;
+  phase: number;
+  bobAmp: number;
+}
+
+type EnemyAiPhase = 'patrol' | 'telegraph' | 'attack' | 'recover' | 'ko';
+
+interface EnemyEntity {
+  id: number;
+  archetype: EnemyArchetype;
+  rig: EnemyMeshRig;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  velocity: THREE.Vector3;
+  phase: EnemyAiPhase;
+  phaseTimer: number;
+  cooldownTimer: number;
+  hitFlashTimer: number;
+  orbitSign: number;
+  chargeDir: THREE.Vector3;
+}
+
+function hexToCss(hex: number): string {
+  return `#${hex.toString(16).padStart(6, '0')}`;
+}
+
+export class SpaceAdventureScript extends xb.Script {
+  private readonly isSoftwareGl: boolean;
+  private readonly autostart: boolean;
+
+  private hud!: HudController;
+  private readonly input = new InputHub();
+  private readonly sound = new SoundEngine();
+  private readonly particles = new ParticlePool();
+  private readonly tokenPool = new AttackTokenPool(MAX_CONCURRENT_ATTACKERS);
+
+  private state: GameRunState;
+  private odyssey: OdysseyState = createInitialOdysseyState();
+  private readonly commsHistory: CommsHistoryEntry[] = [];
+  private geminiConfigured = false;
+  private narrationInFlight = false;
+  private lastNarrationAt = 0;
+  private runSessionId = 0;
+  private shipRig!: PlayerShipRig;
+  private nebulaDome!: THREE.Mesh;
+  private stars!: THREE.Points;
+  private spaceDust!: THREE.Points;
+  private hemiLight!: THREE.HemisphereLight;
+  private solarKeyLight!: THREE.DirectionalLight;
+
+  // Cached multi-planet Milky Way star systems per realm (6-7 explorable planets & moons each)
+  private solarSystems!: Record<RealmId, RealmSolarSystem>;
+  private lastVisitedPlanetName = '';
+
+  // Dynamic per-realm geometry & portals
+  private asteroidMesh: THREE.InstancedMesh | null = null;
+  private crystalMesh: THREE.InstancedMesh | null = null;
+  private asteroidColliders: AsteroidCollider[] = [];
+  private readonly realmPortals: RealmPortalEntity[] = [];
+
+  private hullBumpTex!: THREE.CanvasTexture;
+  private asteroidBumpTex!: THREE.CanvasTexture;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+
+  // Shared projectile geometry & materials
+  private playerBoltGeo!: THREE.CylinderGeometry;
+  private playerBoltMat!: THREE.MeshBasicMaterial;
+  private enemyBoltGeo!: THREE.SphereGeometry;
+  private enemyBoltMat!: THREE.MeshBasicMaterial;
+  private enemyHeavyBoltMat!: THREE.MeshBasicMaterial;
+
+  // Active world entities
+  private readonly relics: RelicEntity[] = [];
+  private readonly wonders: WonderEntity[] = [];
+  private readonly wisps: WispEntity[] = [];
+  private readonly enemies: EnemyEntity[] = [];
+  private readonly projectiles: Projectile[] = [];
+  private readonly radarBlips: RadarBlip[] = [];
+  private nextEnemyId = 1;
+
+  // Exploration Mode Cosmic Scanner Pulse state
+  private scannerPulse!: ScannerPulseRig;
+  private scannerActive = false;
+  private scannerRadius = 0;
+  private scannerCooldown = 0;
+  private readonly scannerOrigin = new THREE.Vector3();
+
+  // Player kinematic & aiming state
+  private readonly shipPos = new THREE.Vector3(0, 0, 0);
+  private readonly shipVel = new THREE.Vector3(0, 0, 0);
+  private shipYaw = 0;
+  private shipPitch = 0;
+  private shipVisualRoll = 0;
+  private shipVisualPitch = 0;
+  private shipSquash = 1;
+  private quickTurnRemaining = 0;
+  private warpCooldown = 0;
+  private fireCooldown = 0;
+  private muzzleToggle = false;
+  private wasBoosting = false;
+  private xrPinchFiring = false;
+  private readonly aimRaycaster = new THREE.Raycaster();
+  private readonly aimNdc = new THREE.Vector2();
+  private readonly aimWorldTarget = new THREE.Vector3(0, 0, -90);
+
+  // Juice, timing & camera state
+  private elapsedClock = 0;
+  private hitstopTimer = 0;
+  private cameraTrauma = 0;
+  private spawnTimer = 3.2;
+  private shieldFlashTimer = 0;
+  private defeatBeatTimer = 0;
+  private pendingDefeat = false;
+  private lastHudRadarTick = 0;
+  private readonly camCurrentLook = new THREE.Vector3(0, 0, -10);
+
+  constructor(
+    isSoftwareGl: boolean,
+    autostart: boolean,
+    initialMode: GameMode = 'explore',
+  ) {
+    super();
+    this.isSoftwareGl = isSoftwareGl;
+    this.autostart = autostart;
+
+    let savedBest = 0;
+    try {
+      const raw = window.localStorage.getItem(BEST_SCORE_STORAGE_KEY);
+      if (raw) savedBest = Math.max(0, Number.parseInt(raw, 10) || 0);
+    } catch {
+      // Ignore storage failures in sandboxed contexts
+    }
+    this.state = createInitialRunState(savedBest, initialMode);
+  }
+
+  init(): void {
+    const renderer = xb.core.renderer as THREE.WebGLRenderer;
+    const scene = xb.core.scene;
+    const camera = xb.core.camera;
+
+    // 1. Studio PBR color pipeline & software-WebGL cost guard
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    );
+    renderer.shadowMap.enabled = !this.isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // Mandatory RoomEnvironment IBL for realistic metallic/glossy PBR reflections
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    this.envRenderTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = this.envRenderTarget.texture;
+    pmrem.dispose();
+
+    // Ultra-sparse cosmic atmospheric depth so colossal Milky Way worlds stay crisp thousands of meters away
+    scene.background = new THREE.Color(0x050916);
+    scene.fog = new THREE.FogExp2(0x050916, 0.00014);
+
+    // 2. High-Contrast Cinematic Deep-Space Lighting Rig (dynamically aligned to each realm's star)
+    this.hemiLight = new THREE.HemisphereLight(0x7cb8ff, 0x161428, 0.58);
+    this.add(this.hemiLight);
+
+    this.solarKeyLight = new THREE.DirectionalLight(0xffdfb2, 3.05);
+    this.solarKeyLight.position.set(65, 44, -52);
+    if (!this.isSoftwareGl) {
+      this.solarKeyLight.castShadow = true;
+      this.solarKeyLight.shadow.mapSize.set(1024, 1024);
+      this.solarKeyLight.shadow.camera.near = 5;
+      this.solarKeyLight.shadow.camera.far = 200;
+      this.solarKeyLight.shadow.camera.left = -55;
+      this.solarKeyLight.shadow.camera.right = 55;
+      this.solarKeyLight.shadow.camera.top = 55;
+      this.solarKeyLight.shadow.camera.bottom = -55;
+      this.solarKeyLight.shadow.bias = -0.0005;
+      this.solarKeyLight.shadow.normalBias = 0.02;
+    }
+    this.add(this.solarKeyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x6b8cff, 0.62);
+    rimLight.position.set(-48, -22, 42);
+    this.add(rimLight);
+
+    // 3. Procedural textures (zero external files)
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    this.hullBumpTex = createHullBumpTexture(maxAniso);
+    this.asteroidBumpTex = createAsteroidBumpTexture(maxAniso);
+
+    // 4. Infinite 7800m Milky Way panorama, 7200 spectral stars, GPU-wrapped space dust & 4 Star Systems
+    this.nebulaDome = createNebulaSkyDome();
+    this.add(this.nebulaDome);
+
+    this.stars = createStarfieldPoints(7200);
+    this.add(this.stars);
+
+    this.spaceDust = createSpaceDustField(900);
+    this.add(this.spaceDust);
+
+    const heliosSys = createRealmSolarSystem('helios', maxAniso, this.hullBumpTex);
+    const crystalSys = createRealmSolarSystem('crystal', maxAniso, this.hullBumpTex);
+    const forgeSys = createRealmSolarSystem('forge', maxAniso, this.hullBumpTex);
+    const citadelSys = createRealmSolarSystem('citadel', maxAniso, this.hullBumpTex);
+    crystalSys.group.visible = false;
+    forgeSys.group.visible = false;
+    citadelSys.group.visible = false;
+
+    this.solarSystems = {
+      helios: heliosSys,
+      crystal: crystalSys,
+      forge: forgeSys,
+      citadel: citadelSys,
+    };
+    this.add(heliosSys.group, crystalSys.group, forgeSys.group, citadelSys.group);
+
+    // 5. Hero composite starship, cosmic scanner pulse, & particle pool
+    this.shipRig = createPlayerStarship(this.hullBumpTex);
+    this.add(this.shipRig.group);
+    this.add(this.particles.mesh);
+
+    this.scannerPulse = createScannerPulseMesh();
+    this.add(this.scannerPulse.mesh);
+
+    // Shared projectile resources
+    this.playerBoltGeo = new THREE.CylinderGeometry(0.12, 0.12, 2.5, 8);
+    this.playerBoltGeo.rotateX(Math.PI / 2);
+    this.playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x45f0ff });
+
+    this.enemyBoltGeo = new THREE.SphereGeometry(0.38, 10, 8);
+    this.enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff4d6d });
+    this.enemyHeavyBoltMat = new THREE.MeshBasicMaterial({ color: 0xffc43d });
+
+    // Build Realm 1 (Helios Eşiği) immediately for the live Title Screen vista
+    this.buildRealmWorld('helios');
+
+    // 6. Attach Input & HUD Game Shell
+    this.input.attach();
+    const hudRoot = document.getElementById('hud-root')!;
+    this.hud = new HudController(hudRoot, {
+      onStart: () => this.handleStartRun(),
+      onSelectMode: (mode) => this.handleSelectMode(mode),
+      onResume: () => this.handleTogglePause(),
+      onRestart: () => this.handleStartRun(),
+      onReturnToTitle: () => this.handleReturnToTitle(),
+      onTogglePause: () => this.handleTogglePause(),
+      onToggleMute: () => this.handleToggleMute(),
+      onTouchJoystick: (x, y) => this.input.setTouchJoystick(x, y),
+      onTouchAction: (action, active) => this.input.setTouchAction(action, active),
+      onTouchQuickTurn: () => this.input.triggerTouchQuickTurn(),
+      onSendCommsMessage: (msg) => {
+        void this.handleSendCommsMessage(msg);
+      },
+      onSelectOdysseyChoice: (choiceId) => this.handleSelectOdysseyChoice(choiceId),
+      onToggleComms: (open) => {
+        if (open) this.input.clearAll();
+      },
+      onEnterXR: () => {
+        void xb.core.webXRSessionManager?.startSession?.();
+      },
+    });
+    this.hud.syncOdyssey(this.odyssey, this.state.mode);
+    void this.checkGeminiBackendStatus();
+    this.input.setOnTouchDetected(() => {
+      if (!this.hud.isTouchControlsVisible()) {
+        this.hud.setTouchControlsVisible(true);
+      }
+    });
+
+    if (typeof navigator !== 'undefined' && 'xr' in navigator && navigator.xr) {
+      void navigator.xr
+        .isSessionSupported('immersive-vr')
+        .then((supported) => this.hud.setXRSupported(supported))
+        .catch(() => this.hud.setXRSupported(false));
+    }
+
+    // Wide cinematic FOV & colossal galactic draw distance (11 km)
+    camera.fov = 62;
+    camera.near = 0.2;
+    camera.far = 11000;
+    camera.updateProjectionMatrix();
+
+    if (this.autostart) {
+      this.handleStartRun();
+    } else {
+      this.hud.syncState(this.state);
+      this.positionTitleCamera(0);
+    }
+  }
+
+  onSelectStart(): void {
+    if (this.state.phase === 'playing') {
+      if (this.state.mode === 'explore') {
+        this.triggerScannerPulse();
+      } else {
+        this.xrPinchFiring = true;
+        this.firePlayerPlasma();
+      }
+    }
+  }
+
+  onSelectEnd(): void {
+    this.xrPinchFiring = false;
+  }
+
+  private handleSelectMode(mode: GameMode): void {
+    if (this.state.mode === mode) return;
+    this.state = setGameMode(this.state, mode);
+    this.buildRealmWorld('helios');
+    this.hud.syncState(this.state);
+  }
+
+  private saveBestScore(best: number): void {
+    try {
+      window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(Math.round(best)));
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+
+  private handleStartRun(): void {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    this.input.clearAll();
+    this.xrPinchFiring = false;
+    this.pendingDefeat = false;
+    this.defeatBeatTimer = 0;
+    this.hitstopTimer = 0;
+    this.cameraTrauma = 0;
+    this.warpCooldown = 0.5;
+    this.scannerActive = false;
+    this.scannerCooldown = 0;
+    this.scannerPulse.mesh.visible = false;
+
+    this.runSessionId += 1;
+    this.odyssey = createInitialOdysseyState();
+    this.lastVisitedPlanetName = '';
+    this.commsHistory.length = 0;
+    this.narrationInFlight = false;
+    this.lastNarrationAt = 0;
+
+    this.state = startNewRun(this.state);
+    this.resetShipToSpawn(0);
+    this.buildRealmWorld('helios');
+    this.hud.hideOdysseyChoiceModal();
+    this.hud.clearCommsLog();
+    this.hud.syncState(this.state);
+    this.hud.syncOdyssey(this.odyssey, this.state.mode);
+    this.renderRadar();
+
+    const ch1 = getOdysseyChapterDef(1);
+    this.hud.appendCommsEntry({
+      kind: 'narration',
+      title: `BÖLÜM ${ch1.roman} · ${ch1.title}`,
+      text: ch1.prologue,
+    });
+    void this.triggerGeminiNarration({ eventType: 'chapter_start', force: true });
+
+    if (this.state.mode === 'explore') {
+      this.hud.showBanner(
+        'BÖLÜM I: ORİON’DAN UYANIŞ · GEZEGENLERİ KEŞFET · [G] GEMİNİ KAPTAN',
+        4000,
+      );
+    } else {
+      this.hud.showBanner(
+        'BÖLÜM I: ORİON’DAN UYANIŞ · 10 KALINTI TOPLA · [G] GEMİNİ KAPTAN',
+        3600,
+      );
+    }
+
+    const camera = xb.core.camera;
+    if (!xb.core.renderer.xr.isPresenting) {
+      camera.position.set(0, 3.6, 10.4);
+      this.camCurrentLook.set(0, 0.6, -24);
+      camera.lookAt(this.camCurrentLook);
+    }
+  }
+
+  private handleTogglePause(): void {
+    if (this.state.phase !== 'playing' && this.state.phase !== 'paused') return;
+    this.state = togglePause(this.state);
+    this.input.clearAll();
+    if (this.state.phase === 'paused') {
+      document.exitPointerLock?.();
+    }
+    this.hud.syncState(this.state);
+  }
+
+  private handleReturnToTitle(): void {
+    this.runSessionId += 1;
+    document.exitPointerLock?.();
+    this.input.clearAll();
+    this.pendingDefeat = false;
+    this.hud.setCommsOpen(false);
+    this.hud.hideOdysseyChoiceModal();
+    this.state = returnToTitle(this.state);
+    this.saveBestScore(this.state.bestScore);
+    this.resetShipToSpawn(0);
+    this.buildRealmWorld('helios');
+    this.hud.syncState(this.state);
+  }
+
+  private handleToggleMute(): void {
+    const muted = this.sound.toggleMute();
+    this.hud.setMuted(muted);
+  }
+
+  private resetShipToSpawn(arrivalZ = 0, forwardBoostVel = 0): void {
+    this.shipPos.set(0, 0, arrivalZ);
+    this.shipVel.set(0, 0, -forwardBoostVel);
+    this.shipYaw = 0;
+    this.shipPitch = 0;
+    this.shipVisualRoll = 0;
+    this.shipVisualPitch = 0;
+    this.shipSquash = 1;
+    this.quickTurnRemaining = 0;
+    this.fireCooldown = 0;
+    this.shieldFlashTimer = 0;
+    this.shipRig.group.visible = true;
+    this.shipRig.group.position.copy(this.shipPos);
+    this.shipRig.group.rotation.set(0, 0, 0);
+    this.shipRig.group.scale.set(1, 1, 1);
+  }
+
+  private clearDynamicEntities(): void {
+    for (const r of this.relics) {
+      this.remove(r.rig.group);
+    }
+    this.relics.length = 0;
+
+    for (const w of this.wonders) {
+      this.remove(w.rig.group);
+      this.remove(w.sign.sprite);
+      w.sign.texture.dispose();
+      w.sign.sprite.material.dispose();
+    }
+    this.wonders.length = 0;
+
+    for (const wisp of this.wisps) {
+      this.remove(wisp.rig.group);
+    }
+    this.wisps.length = 0;
+
+    for (const e of this.enemies) {
+      this.remove(e.rig.group);
+    }
+    this.enemies.length = 0;
+
+    for (const p of this.projectiles) {
+      this.remove(p.mesh);
+    }
+    this.projectiles.length = 0;
+
+    for (const portal of this.realmPortals) {
+      this.remove(portal.rig.group);
+      this.remove(portal.sign.sprite);
+      portal.sign.texture.dispose();
+      portal.sign.sprite.material.dispose();
+    }
+    this.realmPortals.length = 0;
+
+    if (this.asteroidMesh) {
+      this.remove(this.asteroidMesh);
+      this.asteroidMesh.geometry.dispose();
+      const astMat = this.asteroidMesh.material as THREE.MeshStandardMaterial;
+      astMat.map?.dispose();
+      astMat.dispose();
+      this.asteroidMesh = null;
+    }
+
+    if (this.crystalMesh) {
+      this.remove(this.crystalMesh);
+      this.crystalMesh.geometry.dispose();
+      (this.crystalMesh.material as THREE.Material).dispose();
+      this.crystalMesh = null;
+    }
+
+    this.asteroidColliders = [];
+    this.tokenPool.clear();
+    this.particles.clear();
+  }
+
+  private createPortalEntity(
+    targetRealm: RealmId | 'ascent',
+    label: string,
+    colorHex: number,
+    position: THREE.Vector3,
+    scale: number,
+  ): RealmPortalEntity {
+    const colorCss = hexToCss(colorHex);
+    const rig = createWarpGateMonument(this.hullBumpTex, colorHex, scale);
+    rig.group.position.copy(position);
+    rig.group.lookAt(0, position.y, 0);
+    this.add(rig.group);
+
+    const isAscent = targetRealm === 'ascent';
+    const isOpen = !isAscent || this.state.ascentUnlocked;
+    rig.portalMaterial.uniforms.uUnlocked.value = isOpen ? 1.0 : 0.0;
+    rig.barrierMesh.visible = !isOpen;
+
+    const statusStr = isAscent
+      ? isOpen
+        ? 'AÇIK · ZAFER GEÇİDİ'
+        : `MÜHÜRLÜ · ${this.state.totalRelicsCollected}/${TOTAL_RELICS_GOAL} KALINTI`
+      : 'GİRİŞ AÇIK · DİYAR GEÇİDİ';
+    const sign = createPortalSignSprite(label, statusStr, isOpen ? colorCss : '#f5a623');
+    sign.sprite.position.set(position.x, position.y + 23 * (scale / 1.25), position.z);
+    this.add(sign.sprite);
+
+    return {
+      targetRealm,
+      label,
+      colorHex,
+      colorCss,
+      position: position.clone(),
+      rig,
+      sign,
+    };
+  }
+
+  private syncPortalCards(): void {
+    for (const p of this.realmPortals) {
+      if (p.targetRealm === 'ascent') {
+        const open = this.state.ascentUnlocked;
+        p.rig.barrierMesh.visible = !open;
+        updatePortalSignSprite(
+          p.sign,
+          p.label,
+          open
+            ? 'AÇIK · ZAFER GEÇİDİ'
+            : `MÜHÜRLÜ · ${this.state.totalRelicsCollected}/${TOTAL_RELICS_GOAL} KALINTI`,
+          open ? '#ffd25a' : '#f5a623',
+        );
+      }
+    }
+  }
+
+  private buildRealmWorld(realmId: RealmId): void {
+    this.clearDynamicEntities();
+    this.lastVisitedPlanetName = '';
+
+    const cfg = getRealmConfig(realmId);
+    const scene = xb.core.scene;
+
+    // 1. Transform sky dome, lighting, fog, and cosmic landmark to this realm's identity
+    const nebulaMat = this.nebulaDome.material as THREE.ShaderMaterial;
+    nebulaMat.uniforms.uAccent.value.setHex(cfg.accentHex);
+    nebulaMat.uniforms.uSkyTop.value.setHex(cfg.skyTopHex);
+    nebulaMat.uniforms.uSkyMid.value.setHex(cfg.skyMidHex);
+    nebulaMat.uniforms.uSkyBottom.value.setHex(cfg.skyBottomHex);
+
+    (scene.background as THREE.Color).setHex(cfg.fogHex);
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.setHex(cfg.fogHex);
+    }
+    this.hemiLight.color.setHex(cfg.hemiSkyHex);
+    this.solarKeyLight.color.setHex(cfg.keyLightHex);
+
+    // Toggle visible multi-planet solar system & align primary starlight direction
+    (Object.keys(this.solarSystems) as RealmId[]).forEach((id) => {
+      this.solarSystems[id].group.visible = id === realmId;
+    });
+    const activeSolar = this.solarSystems[realmId];
+    if (activeSolar) {
+      this.solarKeyLight.position.copy(activeSolar.sunDirection).multiplyScalar(110);
+    }
+
+    // 2. Build all active Realm Warp Portals (+ Grand Ascent Core in Citadel)
+    const avoidPositions: THREE.Vector3[] = [];
+    for (const dest of cfg.portals) {
+      const pos = new THREE.Vector3(dest.position.x, dest.position.y, dest.position.z);
+      avoidPositions.push(pos);
+      this.realmPortals.push(
+        this.createPortalEntity(dest.targetRealm, dest.label, dest.colorHex, pos, 1.3),
+      );
+    }
+    if (cfg.hasAscentGate) {
+      avoidPositions.push(ASCENT_GATE_POS.clone());
+      this.realmPortals.push(
+        this.createPortalEntity(
+          'ascent',
+          'YÜKSELİŞ ÇEKİRDEĞİ',
+          0xffd25a,
+          ASCENT_GATE_POS,
+          1.55,
+        ),
+      );
+    }
+
+    // 3. Place remaining uncollected Star Relics for this realm
+    const coords = REALM_RELIC_COORDS[realmId];
+    for (let i = 0; i < coords.length; i++) {
+      const key = `${realmId}:${i}`;
+      const [rx, ry, rz] = coords[i];
+      avoidPositions.push(new THREE.Vector3(rx, ry, rz));
+      if (this.state.collectedRelicKeys.includes(key)) continue;
+
+      const rig = createStarRelicMesh();
+      rig.group.position.set(rx, ry, rz);
+      this.add(rig.group);
+      this.relics.push({
+        key,
+        rig,
+        collected: false,
+        bobPhase: i * 1.4,
+      });
+    }
+
+    // 3b. In Exploration Mode, populate the realm with discoverable Cosmic Wonders & peaceful Astral Wisps!
+    if (this.state.mode === 'explore') {
+      const wonderDefs = getRealmWonders(realmId);
+      for (const def of wonderDefs) {
+        const pos = new THREE.Vector3(def.position.x, def.position.y, def.position.z);
+        avoidPositions.push(pos);
+        const discovered = this.state.discoveredWonderKeys.includes(def.key);
+        const rig = createCosmicWonderMesh(def.style, def.colorHex, this.hullBumpTex);
+        rig.group.position.copy(pos);
+        if (discovered) {
+          rig.coreMat.emissiveIntensity = 1.65;
+          rig.beaconMat.opacity = 0.42;
+        }
+        this.add(rig.group);
+
+        const signColor = discovered ? '#ffd25a' : hexToCss(def.colorHex);
+        const sign = createPortalSignSprite(
+          discovered ? def.name : 'BİLİNMEYEN ANOMALİ',
+          discovered ? 'KEŞFEDİLDİ ✓' : 'SPACE İLE TARA VEYA YAKLAŞ',
+          signColor,
+        );
+        sign.sprite.scale.set(28, 7.6, 1);
+        sign.sprite.position.set(pos.x, pos.y + 13.5, pos.z);
+        this.add(sign.sprite);
+
+        this.wonders.push({
+          def,
+          position: pos,
+          rig,
+          sign,
+          discovered,
+        });
+      }
+
+      // Spawn 8 peaceful luminous Astral Wisps gliding across the expansive Milky Way sector
+      for (let i = 0; i < 8; i++) {
+        const wispRig = createAstralWispRig(i % 2 === 0 ? cfg.accentHex : 0xffdf99);
+        const cx = (i % 2 === 0 ? 1 : -1) * (42 + i * 38);
+        const cy = ((i % 3) - 1) * 26;
+        const cz = -85 - i * 52;
+        wispRig.group.position.set(cx, cy, cz);
+        this.add(wispRig.group);
+        this.wisps.push({
+          rig: wispRig,
+          center: new THREE.Vector3(cx, cy, cz),
+          radiusX: 34 + (i % 3) * 18,
+          radiusZ: 28 + (i % 2) * 20,
+          speed: 0.24 + i * 0.04,
+          phase: i * 1.15,
+          bobAmp: 5.5 + (i % 3) * 2.2,
+        });
+      }
+    }
+
+    // 4. Build expanded Milky Way asteroid belt with portal-, wonder-, and planet-safe corridors
+    const planetAvoids = activeSolar?.planetBodies ?? [];
+    const field = createAsteroidField(
+      this.asteroidBumpTex,
+      175,
+      cfg.index * 7,
+      REALM_ASTEROID_TINTS[realmId],
+      avoidPositions,
+      planetAvoids,
+    );
+    this.asteroidMesh = field.mesh;
+    this.asteroidColliders = [...field.colliders];
+    this.add(this.asteroidMesh);
+
+    if (realmId === 'crystal' || realmId === 'citadel') {
+      const spireColor = realmId === 'crystal' ? 0x2ce6a8 : 0xd96bff;
+      const spireCount = realmId === 'crystal' ? 68 : 44;
+      const spires = createCrystalSpireField(
+        spireCount,
+        spireColor,
+        cfg.index * 11,
+        avoidPositions,
+        planetAvoids,
+      );
+      this.crystalMesh = spires.mesh;
+      this.asteroidColliders.push(...spires.colliders);
+      this.add(this.crystalMesh);
+    }
+
+    // 5. Spawn enemies ONLY in Combat Mode! Exploration Mode is 100% peaceful.
+    if (this.state.mode === 'combat') {
+      this.spawnTimer = 3.8;
+      this.spawnEnemy(realmId, -46, 8, -72, 'interceptor');
+      this.spawnEnemy(
+        realmId,
+        52,
+        -6,
+        -84,
+        cfg.index >= 3 ? 'dreadnought' : cfg.index === 2 ? 'orbiter' : 'interceptor',
+      );
+    }
+  }
+
+  private spawnEnemy(
+    realm: RealmId,
+    x: number,
+    y: number,
+    z: number,
+    forcedArchetype?: EnemyArchetype,
+  ): void {
+    const archetype = forcedArchetype ?? pickArchetypeForRealm(realm, Math.random());
+    const rig = createEnemyMesh(archetype, this.hullBumpTex);
+    rig.group.position.set(x, y, z);
+    this.add(rig.group);
+
+    const maxHp = archetype === 'dreadnought' ? 5 : archetype === 'orbiter' ? 3 : 2;
+    const radius = archetype === 'dreadnought' ? 2.4 : archetype === 'orbiter' ? 1.85 : 1.55;
+
+    this.enemies.push({
+      id: this.nextEnemyId++,
+      archetype,
+      rig,
+      hp: maxHp,
+      maxHp,
+      radius,
+      velocity: new THREE.Vector3(),
+      phase: 'patrol',
+      phaseTimer: 0,
+      cooldownTimer: 2.2 + Math.random() * 1.8,
+      hitFlashTimer: 0,
+      orbitSign: Math.random() > 0.5 ? 1 : -1,
+      chargeDir: new THREE.Vector3(0, 0, 1),
+    });
+  }
+
+  update(): void {
+    const rawDt = xb.getDeltaTime();
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    this.elapsedClock += dt;
+
+    // Keep infinite Milky Way dome & 7200 distant stars centered on the ship so deep space never clips
+    const skyAnchor = this.state.phase === 'title' ? _v1.set(0, 0, 0) : this.shipPos;
+    this.nebulaDome.position.copy(skyAnchor);
+    this.stars.position.copy(skyAnchor);
+
+    // Animate Milky Way nebula, twinkling stars, parallax space dust, solar system & portals
+    const nebulaMat = this.nebulaDome.material as THREE.ShaderMaterial;
+    nebulaMat.uniforms.uTime.value = this.elapsedClock;
+
+    const starMat = this.stars.material as THREE.ShaderMaterial;
+    if (starMat.uniforms?.uTime) {
+      starMat.uniforms.uTime.value = this.elapsedClock;
+    }
+
+    const dustMat = this.spaceDust.material as THREE.ShaderMaterial;
+    dustMat.uniforms.uShipPos.value.copy(skyAnchor);
+    dustMat.uniforms.uBoost.value = this.wasBoosting ? 1.0 : 0.0;
+
+    const activeSystem = this.solarSystems[this.state.realm];
+    if (activeSystem) {
+      updateRealmSolarSystem(activeSystem, dt, this.elapsedClock);
+    }
+
+    // Animate flagship quantum warp ring & volumetric ion plume shader
+    this.shipRig.thrusterMat.uniforms.uTime.value = this.elapsedClock;
+    this.shipRig.warpRing.rotation.z += dt * (this.wasBoosting ? 5.2 : 1.55);
+    this.shipRig.reactorCore.rotation.y += dt * 2.2;
+    this.shipRig.reactorCore.rotation.x += dt * 1.4;
+
+    for (const p of this.realmPortals) {
+      const isOpen = p.targetRealm !== 'ascent' || this.state.ascentUnlocked;
+      const target = isOpen ? 1.0 : 0.0;
+      const cur = p.rig.portalMaterial.uniforms.uUnlocked.value as number;
+      p.rig.portalMaterial.uniforms.uUnlocked.value = THREE.MathUtils.damp(
+        cur,
+        target,
+        4.5,
+        dt,
+      );
+      p.rig.portalMaterial.uniforms.uTime.value = this.elapsedClock;
+      p.rig.innerRing.rotation.z += dt * (isOpen ? 1.35 : 0.22);
+    }
+
+    this.handleGlobalShortcuts();
+
+    if (this.state.phase === 'title') {
+      this.animateTitleBackdrop(dt);
+      this.input.endFrame();
+      return;
+    }
+
+    if (
+      this.state.phase === 'paused' ||
+      this.state.phase === 'gameover' ||
+      this.hud.hasPendingChoiceModal()
+    ) {
+      this.particles.update(dt * 0.35);
+      this.input.endFrame();
+      return;
+    }
+
+    if (this.pendingDefeat) {
+      this.defeatBeatTimer -= dt;
+      this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 1.3);
+      this.particles.update(dt);
+      this.updateChaseCamera(dt, false);
+      if (this.defeatBeatTimer <= 0) {
+        this.pendingDefeat = false;
+        this.hud.syncState(this.state);
+      }
+      this.input.endFrame();
+      return;
+    }
+
+    this.particles.update(dt);
+    this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 1.85);
+    this.warpCooldown = Math.max(0, this.warpCooldown - dt);
+
+    if (this.shieldFlashTimer > 0) {
+      this.shieldFlashTimer = Math.max(0, this.shieldFlashTimer - dt);
+      const sMat = this.shipRig.shieldShell.material as THREE.MeshBasicMaterial;
+      sMat.opacity = (this.shieldFlashTimer / 0.35) * 0.52;
+    }
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      this.updateChaseCamera(dt, false);
+      this.input.endFrame();
+      return;
+    }
+
+    const boostRequested = this.input.isBoostHeld();
+    const timerResult = tickRunTimers(this.state, dt, boostRequested);
+    this.state = timerResult.state;
+    const boostActive = timerResult.boostActive;
+
+    if (boostActive && !this.wasBoosting) {
+      this.sound.playBoostEngage();
+      this.shipSquash = 1.18;
+    }
+    this.wasBoosting = boostActive;
+
+    this.updatePlayerFlight(dt, boostActive);
+    this.updateChaseCamera(dt, boostActive);
+    this.updateRelics(dt);
+
+    if (this.state.mode === 'explore') {
+      this.updateExploreScanner(dt);
+      this.updateWondersAndWisps(dt);
+    } else {
+      this.updateAimAndReticle();
+      this.updatePlayerWeapons(dt);
+      this.updateEnemies(dt);
+      this.updateProjectiles(dt);
+    }
+
+    this.checkRealmPortals(dt);
+
+    this.hud.syncState(this.state);
+    this.lastHudRadarTick += dt;
+    if (this.lastHudRadarTick >= 0.06) {
+      this.lastHudRadarTick = 0;
+      this.renderRadar();
+      document.body.dataset.shipZ = this.shipPos.z.toFixed(1);
+      document.body.dataset.shipY = this.shipPos.y.toFixed(1);
+      document.body.dataset.shipYaw = this.shipYaw.toFixed(2);
+    }
+
+    this.input.endFrame();
+  }
+
+  private handleGlobalShortcuts(): void {
+    if (this.input.consumeJustPressed('KeyM')) {
+      this.handleToggleMute();
+    }
+
+    if (this.state.phase === 'title') {
+      if (
+        this.input.consumeJustPressed('Enter') ||
+        this.input.consumeJustPressed('Space')
+      ) {
+        this.handleStartRun();
+      }
+      return;
+    }
+
+    if (this.state.phase === 'gameover') {
+      if (
+        this.input.consumeJustPressed('Enter') ||
+        this.input.consumeJustPressed('KeyR')
+      ) {
+        this.handleStartRun();
+      }
+      return;
+    }
+
+    if (this.hud.hasPendingChoiceModal()) {
+      const pending = this.odyssey.pendingChoice;
+      if (pending) {
+        if (this.input.consumeJustPressed('Digit1')) {
+          this.handleSelectOdysseyChoice(pending.options[0].id);
+        } else if (this.input.consumeJustPressed('Digit2')) {
+          this.handleSelectOdysseyChoice(pending.options[1].id);
+        }
+      }
+      return;
+    }
+
+    if (this.input.consumeJustPressed('KeyG')) {
+      this.hud.setCommsOpen(!this.hud.isCommsOpen());
+      return;
+    }
+
+    if (this.input.consumeJustPressed('Escape')) {
+      if (this.hud.isCommsOpen()) {
+        this.hud.setCommsOpen(false);
+        return;
+      }
+      this.handleTogglePause();
+      return;
+    }
+
+    if (this.input.consumeJustPressed('KeyP')) {
+      this.handleTogglePause();
+      return;
+    }
+
+    if (this.input.consumeJustPressed('KeyR')) {
+      this.handleStartRun();
+    }
+  }
+
+  private animateTitleBackdrop(dt: number): void {
+    this.shipRig.group.position.set(
+      0.8,
+      -0.25 + Math.sin(this.elapsedClock * 1.3) * 0.28,
+      Math.cos(this.elapsedClock * 0.85) * 0.22,
+    );
+    this.shipRig.group.rotation.set(
+      0.06 + Math.sin(this.elapsedClock * 0.8) * 0.035,
+      0.32 + Math.sin(this.elapsedClock * 0.4) * 0.07,
+      -0.06 + Math.sin(this.elapsedClock * 1.05) * 0.05,
+    );
+    this.shipRig.group.scale.setScalar(1.08);
+    this.shipRig.thrusterMat.uniforms.uBoost.value = 0;
+    const pulse = 0.92 + Math.sin(this.elapsedClock * 14) * 0.1;
+    for (const cone of this.shipRig.thrusterCones) {
+      cone.scale.set(1, 1, pulse);
+    }
+
+    for (const r of this.relics) {
+      r.rig.core.rotation.y += dt * 1.2;
+      r.rig.ringA.rotation.x += dt * 0.9;
+      r.rig.ringB.rotation.z -= dt * 0.7;
+    }
+
+    if (this.state.mode === 'explore') {
+      this.animateAmbientWondersAndWisps(dt);
+    }
+
+    this.positionTitleCamera(this.elapsedClock);
+  }
+
+  private positionTitleCamera(t: number): void {
+    const camera = xb.core.camera;
+    if (xb.core.renderer.xr.isPresenting) return;
+    // Heroic 3/4 flagship framing: Vanguard Cruiser, Ringed Gas Giant, Ocean Exoplanet,
+    // and Radiant Sun span the cosmic vista while keeping the left side crisp for ASTRAEA.
+    camera.position.set(
+      -4.6 + Math.sin(t * 0.25) * 0.5,
+      2.65 + Math.cos(t * 0.3) * 0.22,
+      8.8 + Math.cos(t * 0.2) * 0.4,
+    );
+    camera.lookAt(-0.4, 0.75, -16.0);
+  }
+
+  private updatePlayerFlight(dt: number, boostActive: boolean): void {
+    if (this.input.consumeQuickTurn() && this.quickTurnRemaining <= 0.05) {
+      this.quickTurnRemaining = Math.PI;
+      this.sound.playBoostEngage();
+      this.shipSquash = 1.14;
+    }
+
+    let yawInput = 0;
+    let pitchInput = 0;
+    if (this.input.isHeld('KeyA') || this.input.isHeld('ArrowLeft')) yawInput += 1;
+    if (this.input.isHeld('KeyD') || this.input.isHeld('ArrowRight')) yawInput -= 1;
+
+    const touchAxes = this.input.getTouchAxes();
+    yawInput = THREE.MathUtils.clamp(yawInput - touchAxes.yaw, -1, 1);
+
+    const ptr = this.input.getPointerNdc();
+    if (ptr.active && !this.hud.isTouchControlsVisible() && this.quickTurnRemaining <= 0.01) {
+      const deadX = Math.abs(ptr.x) > 0.36 ? (ptr.x - Math.sign(ptr.x) * 0.36) / 0.64 : 0;
+      const deadY = Math.abs(ptr.y) > 0.32 ? (ptr.y - Math.sign(ptr.y) * 0.32) / 0.68 : 0;
+      yawInput -= deadX * 0.95;
+      pitchInput += deadY * 0.68;
+    }
+
+    const keyVertical =
+      (this.input.isHeld('KeyE') ? 1 : 0) - (this.input.isHeld('KeyC') ? 1 : 0);
+    const vertical = THREE.MathUtils.clamp(keyVertical + touchAxes.vertical, -1, 1);
+    if (vertical !== 0) {
+      pitchInput += vertical * 0.55;
+    }
+
+    if (this.quickTurnRemaining > 0) {
+      const step = Math.min(this.quickTurnRemaining, 9.6 * dt);
+      this.shipYaw += step;
+      this.quickTurnRemaining -= step;
+    } else {
+      this.shipYaw += yawInput * 2.55 * dt;
+    }
+
+    if (Math.abs(pitchInput) > 0.01) {
+      this.shipPitch = THREE.MathUtils.clamp(
+        this.shipPitch + pitchInput * 1.25 * dt,
+        -0.55,
+        0.55,
+      );
+    } else {
+      this.shipPitch = THREE.MathUtils.damp(this.shipPitch, 0, 2.2, dt);
+    }
+
+    _euler.set(this.shipPitch, this.shipYaw, 0, 'YXZ');
+    _quat.setFromEuler(_euler);
+    _forward.set(0, 0, -1).applyQuaternion(_quat).normalize();
+    _right.set(1, 0, 0).applyQuaternion(_quat).normalize();
+
+    const keyThrustFwd =
+      (this.input.isHeld('KeyW') || this.input.isHeld('ArrowUp') ? 1 : 0) -
+      (this.input.isHeld('KeyS') || this.input.isHeld('ArrowDown') ? 0.85 : 0);
+    const thrustFwd = THREE.MathUtils.clamp(keyThrustFwd + touchAxes.thrust, -0.85, 1);
+
+    // Interstellar cruise & hyper-drive boost speeds scaled by Odyssey Captain Protocol upgrades
+    const baseSpeed = (boostActive ? 185 : 64) * this.odyssey.speedMult;
+    const forwardInput = boostActive ? 1.0 : thrustFwd;
+
+    _v1.set(0, 0, 0)
+      .addScaledVector(_forward, forwardInput * baseSpeed)
+      .addScaledVector(_up, vertical * 34);
+
+    const dampFactor = 1 - Math.exp(-5.4 * dt);
+    this.shipVel.lerp(_v1, dampFactor);
+    this.shipPos.addScaledVector(this.shipVel, dt);
+
+    // Colossal open-space galactic boundary (3,200m radius, +-680m vertical freedom)
+    const distFromCenter = Math.hypot(this.shipPos.x, this.shipPos.z);
+    if (distFromCenter > SECTOR_RADIUS) {
+      const pull = (distFromCenter - SECTOR_RADIUS) * 0.25;
+      this.shipPos.x -= (this.shipPos.x / distFromCenter) * pull;
+      this.shipPos.z -= (this.shipPos.z / distFromCenter) * pull;
+    }
+    this.shipPos.y = THREE.MathUtils.clamp(this.shipPos.y, -680, 680);
+
+    // Planetary atmosphere skimming cushion & orbital discovery HUD + Odyssey chapter hook
+    const activeSolar = this.solarSystems[this.state.realm];
+    if (activeSolar) {
+      for (const planet of activeSolar.planetBodies) {
+        const dPlanet = this.shipPos.distanceTo(planet.position);
+        const skimRadius = planet.radius + 22;
+        if (dPlanet < skimRadius) {
+          _v2.subVectors(this.shipPos, planet.position);
+          const len = Math.max(0.01, _v2.length());
+          _v2.divideScalar(len);
+          this.shipPos.copy(planet.position).addScaledVector(_v2, skimRadius);
+          this.shipVel.addScaledVector(_v2, 26);
+          this.shieldFlashTimer = Math.max(this.shieldFlashTimer, 0.22);
+        }
+        if (dPlanet < planet.radius * 1.95 && this.lastVisitedPlanetName !== planet.name) {
+          this.lastVisitedPlanetName = planet.name;
+          this.sound.playDiscoveryChime();
+          this.hud.showBanner(`${planet.name} YÖRÜNGESİNE GİRİLDİ`, 3200);
+          const orbitRes = recordPlanetOrbitVisit(
+            this.odyssey,
+            this.state.realm,
+            planet.name,
+            this.state.mode,
+          );
+          if (orbitRes.firstTimeForPlanet) {
+            this.applyOdysseyTransition(orbitRes);
+            void this.triggerGeminiNarration({
+              eventType: 'planet_orbit',
+              targetName: planet.name,
+              targetKind: planet.kind,
+            });
+          }
+        }
+      }
+    }
+
+    // Asteroid & crystal spire collision (gentle shield bounce in Explore mode, damage in Combat mode)
+    for (const ast of this.asteroidColliders) {
+      if (spheresOverlap(this.shipPos, 1.85, ast.position, ast.radius)) {
+        _v2.subVectors(this.shipPos, ast.position);
+        const len = Math.max(0.01, _v2.length());
+        _v2.divideScalar(len);
+        this.shipPos.copy(ast.position).addScaledVector(_v2, ast.radius + 2.15);
+        this.shipVel.addScaledVector(_v2, 22);
+        if (this.state.mode === 'explore') {
+          this.shieldFlashTimer = 0.25;
+          this.particles.emitBurst(this.shipPos, 8, 0x38d9f5, 3, 10, 0.35, 0.28);
+        } else {
+          this.damagePlayer(1);
+        }
+        break;
+      }
+    }
+
+    const flipRoll = this.quickTurnRemaining > 0 ? 1.05 : 0;
+    const targetRoll = THREE.MathUtils.clamp(yawInput * 0.45 + flipRoll, -0.95, 0.95);
+    this.shipVisualRoll = THREE.MathUtils.damp(this.shipVisualRoll, targetRoll, 8.5, dt);
+    this.shipVisualPitch = THREE.MathUtils.damp(this.shipVisualPitch, vertical * 0.16, 7.5, dt);
+    this.shipSquash = THREE.MathUtils.damp(this.shipSquash, 1.0, 9.0, dt);
+
+    this.shipRig.group.position.copy(this.shipPos);
+    _euler.set(
+      this.shipPitch + this.shipVisualPitch,
+      this.shipYaw,
+      this.shipVisualRoll,
+      'YXZ',
+    );
+    this.shipRig.group.quaternion.setFromEuler(_euler);
+    const baseShipScale = 1.14;
+    const invSquash = baseShipScale / Math.sqrt(this.shipSquash);
+    this.shipRig.group.scale.set(invSquash, invSquash, baseShipScale * this.shipSquash);
+
+    const speedRatio = Math.min(1.6, this.shipVel.length() / 32);
+    const flameZ =
+      (boostActive ? 1.85 : 0.78 + speedRatio * 0.55) + Math.sin(this.elapsedClock * 36) * 0.08;
+    const flameXY = boostActive ? 1.22 : 1.0;
+    for (const cone of this.shipRig.thrusterCones) {
+      cone.scale.set(flameXY, flameXY, flameZ);
+    }
+    const targetBoostBlend = boostActive ? 1.0 : 0.0;
+    const curBoostBlend = this.shipRig.thrusterMat.uniforms.uBoost.value as number;
+    this.shipRig.thrusterMat.uniforms.uBoost.value = THREE.MathUtils.damp(
+      curBoostBlend,
+      targetBoostBlend,
+      9,
+      dt,
+    );
+    this.shipRig.engineLight.color.setHex(boostActive ? 0xffb84d : 0x38d9f5);
+    this.shipRig.engineLight.intensity = boostActive ? 10.5 : 6.2 + speedRatio * 2.0;
+
+    if (boostActive || (speedRatio > 0.25 && Math.random() < 0.45)) {
+      _v2.set(0, 0, 2.2).applyQuaternion(this.shipRig.group.quaternion).add(this.shipPos);
+      _v3.copy(_forward).multiplyScalar(-16);
+      this.particles.emitDirectional(
+        _v2,
+        _v3,
+        boostActive ? 0xffc43d : 0x38d9f5,
+        boostActive ? 0.68 : 0.36,
+        0.26,
+      );
+    }
+
+    if (this.state.invulnTimer > 0) {
+      const blink = Math.floor(this.elapsedClock * 16) % 2 === 0;
+      this.shipRig.group.visible = blink;
+    } else {
+      this.shipRig.group.visible = true;
+    }
+  }
+
+  private updateAimAndReticle(): void {
+    const camera = xb.core.camera;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const ptr = this.input.getPointerNdc();
+
+    if (ptr.active) {
+      this.aimNdc.set(ptr.x, ptr.y);
+    } else {
+      this.aimNdc.set(0, 0);
+    }
+
+    this.aimRaycaster.setFromCamera(this.aimNdc, camera);
+    const ray = this.aimRaycaster.ray;
+    this.aimWorldTarget.copy(ray.origin).addScaledVector(ray.direction, 110);
+
+    let bestEnemy: EnemyEntity | null = null;
+    let bestScore = Infinity;
+
+    for (const enemy of this.enemies) {
+      if (enemy.phase === 'ko') continue;
+      _v1.subVectors(enemy.rig.group.position, ray.origin);
+      const along = _v1.dot(ray.direction);
+      if (along < 3 || along > 145) continue;
+
+      _v2.copy(ray.origin).addScaledVector(ray.direction, along);
+      const perpDist = _v2.distanceTo(enemy.rig.group.position);
+      const lockRadius = Math.max(5.5, along * 0.17);
+      if (perpDist <= lockRadius) {
+        const score = perpDist / lockRadius;
+        if (score < bestScore) {
+          bestScore = score;
+          bestEnemy = enemy;
+        }
+      }
+    }
+
+    if (bestEnemy) {
+      const dist = this.shipPos.distanceTo(bestEnemy.rig.group.position);
+      const leadTime = Math.min(0.32, dist / 165);
+      this.aimWorldTarget
+        .copy(bestEnemy.rig.group.position)
+        .addScaledVector(bestEnemy.velocity, leadTime);
+
+      _v3.copy(bestEnemy.rig.group.position).project(camera);
+      const sx = (_v3.x * 0.5 + 0.5) * w;
+      const sy = (-_v3.y * 0.5 + 0.5) * h;
+      this.hud.setReticleState(sx, sy, true);
+    } else {
+      const sx = ptr.active ? ptr.clientX : w * 0.5;
+      const sy = ptr.active ? ptr.clientY : h * 0.5;
+      this.hud.setReticleState(sx, sy, false);
+    }
+  }
+
+  private updatePlayerWeapons(dt: number): void {
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    const wantsFire =
+      this.input.consumeFireJustPressed() ||
+      this.input.isFiringHeld() ||
+      this.xrPinchFiring;
+
+    if (wantsFire && this.fireCooldown <= 0) {
+      this.firePlayerPlasma();
+    }
+  }
+
+  private firePlayerPlasma(): void {
+    this.fireCooldown = 0.13;
+    this.muzzleToggle = !this.muzzleToggle;
+    this.shipSquash = 0.94;
+    this.sound.playPlasmaShot();
+    this.hud.flashReticle(false);
+
+    const localMuzzle = this.muzzleToggle ? this.shipRig.muzzleLeft : this.shipRig.muzzleRight;
+    const origin = _v1.copy(localMuzzle).applyQuaternion(this.shipRig.group.quaternion).add(this.shipPos);
+    const bestDir = _v2.subVectors(this.aimWorldTarget, origin).normalize();
+
+    const bolt = new THREE.Mesh(this.playerBoltGeo, this.playerBoltMat);
+    bolt.position.copy(origin);
+    bolt.quaternion.setFromUnitVectors(_v3.set(0, 0, -1), bestDir);
+    this.add(bolt);
+
+    this.projectiles.push({
+      mesh: bolt,
+      velocity: bestDir.clone().multiplyScalar(165),
+      life: 1.25,
+      fromPlayer: true,
+      damage: 1,
+      radius: 1.4,
+    });
+
+    this.particles.emitBurst(origin, 4, 0x45f0ff, 2, 7, 0.32, 0.16);
+  }
+
+  private triggerScannerPulse(): void {
+    if (this.scannerCooldown > 0) return;
+    this.scannerCooldown = 1.25;
+    this.scannerActive = true;
+    this.scannerRadius = 3;
+    this.scannerOrigin.copy(this.shipPos);
+    this.scannerPulse.mesh.position.copy(this.shipPos);
+    this.scannerPulse.mesh.scale.setScalar(3);
+    this.scannerPulse.mesh.visible = true;
+    this.scannerPulse.material.uniforms.uOpacity.value = 0.65;
+    this.sound.playScannerPulse();
+    this.particles.emitBurst(this.shipPos, 14, 0x38d9f5, 6, 18, 0.45, 0.42);
+  }
+
+  private updateExploreScanner(dt: number): void {
+    this.scannerCooldown = Math.max(0, this.scannerCooldown - dt);
+    if (this.input.consumeFireJustPressed()) {
+      this.triggerScannerPulse();
+    }
+
+    if (!this.scannerActive) return;
+
+    const maxRange = 380 * this.odyssey.scannerRangeMult;
+    this.scannerRadius += 260 * this.odyssey.scannerRangeMult * dt;
+    this.scannerPulse.mesh.scale.setScalar(this.scannerRadius);
+    const frac = Math.max(0, 1 - this.scannerRadius / maxRange);
+    this.scannerPulse.material.uniforms.uOpacity.value = frac * 0.65;
+
+    for (const wonder of this.wonders) {
+      if (wonder.discovered) continue;
+      if (this.scannerOrigin.distanceTo(wonder.position) <= this.scannerRadius) {
+        this.discoverWonder(wonder);
+      }
+    }
+
+    if (this.scannerRadius >= maxRange) {
+      this.scannerActive = false;
+      this.scannerPulse.mesh.visible = false;
+    }
+  }
+
+  private animateAmbientWondersAndWisps(dt: number): void {
+    for (const wonder of this.wonders) {
+      for (let i = 0; i < wonder.rig.spinParts.length; i++) {
+        const part = wonder.rig.spinParts[i];
+        part.rotation.y += dt * (0.45 + i * 0.18);
+        part.rotation.x += dt * (i % 2 === 0 ? 0.25 : -0.2);
+      }
+    }
+
+    for (const wisp of this.wisps) {
+      wisp.phase += dt * wisp.speed;
+      const nx = wisp.center.x + Math.cos(wisp.phase) * wisp.radiusX;
+      const ny = wisp.center.y + Math.sin(wisp.phase * 1.7) * wisp.bobAmp;
+      const nz = wisp.center.z + Math.sin(wisp.phase) * wisp.radiusZ;
+      _v1.set(nx, ny, nz);
+      wisp.rig.group.lookAt(_v1);
+      wisp.rig.group.position.copy(_v1);
+      const flap = Math.sin(this.elapsedClock * 4.5 + wisp.phase * 3) * 0.34;
+      wisp.rig.leftWing.rotation.z = flap;
+      wisp.rig.rightWing.rotation.z = -flap;
+    }
+  }
+
+  private updateWondersAndWisps(dt: number): void {
+    this.animateAmbientWondersAndWisps(dt);
+
+    for (const wonder of this.wonders) {
+      if (wonder.discovered) continue;
+      if (this.shipPos.distanceTo(wonder.position) <= 28) {
+        this.discoverWonder(wonder);
+      }
+    }
+  }
+
+  private discoverWonder(wonder: WonderEntity): void {
+    if (wonder.discovered) return;
+    const res = recordWonderDiscovered(this.state, wonder.def.key);
+    if (!res.discovered) return;
+
+    this.state = res.state;
+    this.saveBestScore(this.state.bestScore);
+    wonder.discovered = true;
+    wonder.rig.coreMat.emissiveIntensity = 1.65;
+    wonder.rig.beaconMat.opacity = 0.44;
+    updatePortalSignSprite(wonder.sign, wonder.def.name, 'KEŞFEDİLDİ ✓', '#ffd25a');
+
+    this.sound.playDiscoveryChime();
+    this.particles.emitBurst(wonder.position, 28, 0xffd25a, 7, 24, 0.72, 0.8);
+    this.hud.showDiscoveryLog(wonder.def.name, wonder.def.lore, 5200);
+
+    const wonderOdyssey = syncOdysseyProgress(this.odyssey, {
+      realm: this.state.realm,
+      mode: this.state.mode,
+      totalRelicsCollected: this.state.totalRelicsCollected,
+      totalWondersDiscovered: this.state.totalWondersDiscovered,
+    });
+    this.applyOdysseyTransition(wonderOdyssey);
+    void this.triggerGeminiNarration({
+      eventType: 'wonder_discovered',
+      targetName: wonder.def.name,
+      targetKind: 'Kozmik Anıt',
+    });
+
+    if (this.state.totalWondersDiscovered >= TOTAL_WONDERS_GOAL) {
+      this.sound.playVictoryFanfare();
+      this.hud.showBanner('TÜM KOZMİK ANITLAR KEŞFEDİLDİ! (12/12)', 4200);
+    }
+  }
+
+  private updateRelics(dt: number): void {
+    for (const relic of this.relics) {
+      if (relic.collected) continue;
+      relic.bobPhase += dt * 1.9;
+      relic.rig.core.rotation.y += dt * 1.5;
+      relic.rig.ringA.rotation.x += dt * 1.1;
+      relic.rig.ringB.rotation.z -= dt * 0.85;
+      relic.rig.core.position.y = Math.sin(relic.bobPhase) * 0.35;
+
+      const dist = this.shipPos.distanceTo(relic.rig.group.position);
+      if (dist < 13.5 && dist > 3.6) {
+        _v1.subVectors(this.shipPos, relic.rig.group.position).normalize();
+        relic.rig.group.position.addScaledVector(_v1, 20 * dt);
+      }
+
+      if (dist <= 4.6) {
+        relic.collected = true;
+        relic.rig.group.visible = false;
+
+        const res = recordRelicCollected(this.state, relic.key);
+        this.state = res.state;
+        this.saveBestScore(this.state.bestScore);
+        this.sound.playRelicCollect();
+        this.particles.emitBurst(relic.rig.group.position, 22, 0xffd25a, 6, 19, 0.58, 0.65);
+        this.syncPortalCards();
+
+        if (res.unlockedAscentNow) {
+          this.sound.playWarpUnlock();
+          this.hud.showBanner(
+            'YÜKSELİŞ ÇEKİRDEĞİ AÇILDI! KADİM ÇEKİRDEK DİYARINA GİT!',
+            4000,
+          );
+        } else {
+          this.hud.showBanner(
+            `GALAKSİ KALINTISI (${this.state.totalRelicsCollected}/${TOTAL_RELICS_GOAL}) +${res.pointsAwarded}`,
+            2000,
+          );
+        }
+
+        const relicOdyssey = syncOdysseyProgress(this.odyssey, {
+          realm: this.state.realm,
+          mode: this.state.mode,
+          totalRelicsCollected: this.state.totalRelicsCollected,
+          totalWondersDiscovered: this.state.totalWondersDiscovered,
+        });
+        this.applyOdysseyTransition(relicOdyssey);
+      }
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    const cfg = getRealmConfig(this.state.realm);
+
+    _euler.set(this.shipPitch, this.shipYaw, 0, 'YXZ');
+    _quat.setFromEuler(_euler);
+    _forward.set(0, 0, -1).applyQuaternion(_quat).normalize();
+    _right.set(1, 0, 0).applyQuaternion(_quat).normalize();
+
+    const activeCount = this.enemies.filter((e) => e.phase !== 'ko').length;
+    if (activeCount < cfg.maxEnemies) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        this.spawnTimer = cfg.spawnInterval;
+        const dist = 54 + Math.random() * 28;
+        const pt = computeFrontArcSpawnPosition(
+          this.shipPos,
+          this.shipYaw,
+          dist,
+          Math.random(),
+          Math.random(),
+        );
+        this.spawnEnemy(this.state.realm, pt.x, pt.y, pt.z);
+      }
+    }
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+
+      if (e.hitFlashTimer > 0) {
+        e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
+        const flashOn = e.hitFlashTimer > 0;
+        for (let m = 0; m < e.rig.hitFlashMaterials.length; m++) {
+          e.rig.hitFlashMaterials[m].emissive.setHex(
+            flashOn ? 0xffffff : e.rig.baseEmissiveColors[m],
+          );
+        }
+      }
+
+      if (e.phase === 'ko') {
+        e.phaseTimer -= dt;
+        e.rig.group.position.addScaledVector(e.velocity, dt);
+        e.rig.group.rotation.x += dt * 7.5;
+        e.rig.group.rotation.z += dt * 9.0;
+        const s = Math.max(0.01, e.phaseTimer / 0.38);
+        e.rig.group.scale.setScalar(s);
+        if (e.phaseTimer <= 0) {
+          this.remove(e.rig.group);
+          this.enemies.splice(i, 1);
+        }
+        continue;
+      }
+
+      for (const part of e.rig.spinParts) {
+        part.rotation.z += dt * 2.2;
+        part.rotation.y += dt * 1.4;
+      }
+
+      const toPlayer = _v1.subVectors(this.shipPos, e.rig.group.position);
+      const dist = Math.max(0.01, toPlayer.length());
+      const dirToPlayer = _v2.copy(toPlayer).divideScalar(dist);
+      const teleMat = e.rig.telegraphMesh.material as THREE.MeshBasicMaterial;
+      const inFront = isInFrontArc(this.shipPos, _forward, e.rig.group.position, 0.15);
+
+      if (e.phase !== 'attack' || e.archetype !== 'dreadnought') {
+        e.rig.group.lookAt(this.shipPos);
+      }
+
+      // Never allow blind-spot tailgaters: smoothly swing flanking enemies back into front view
+      if (!inFront && e.phase !== 'attack') {
+        if (e.phase === 'telegraph') {
+          this.tokenPool.release(e.id);
+          e.phase = 'patrol';
+          teleMat.opacity = 0;
+        }
+        _v3
+          .copy(this.shipPos)
+          .addScaledVector(_forward, 32)
+          .addScaledVector(_right, e.orbitSign * 18);
+        _v3.y = THREE.MathUtils.clamp(this.shipPos.y + Math.sin(e.id * 1.7) * 6, -42, 46);
+        _v3.sub(e.rig.group.position).normalize().multiplyScalar(32 * cfg.enemySpeedScale);
+        e.velocity.lerp(_v3, 1 - Math.exp(-4.0 * dt));
+        e.rig.group.position.addScaledVector(e.velocity, dt);
+        continue;
+      }
+
+      if (e.archetype === 'interceptor') {
+        const lateralTarget = Math.sin(this.elapsedClock * 1.55 + e.id * 1.9) * 16;
+        _v3
+          .copy(this.shipPos)
+          .addScaledVector(_forward, 28)
+          .addScaledVector(_right, lateralTarget);
+        _v3.y = THREE.MathUtils.clamp(
+          this.shipPos.y + Math.cos(this.elapsedClock * 1.2 + e.id) * 6,
+          -42,
+          46,
+        );
+        _v3.sub(e.rig.group.position);
+        const targetDist = _v3.length();
+        const speed = Math.min(22, targetDist * 1.1) * cfg.enemySpeedScale;
+        if (targetDist > 0.1) _v3.divideScalar(targetDist).multiplyScalar(speed);
+        e.velocity.lerp(_v3, 1 - Math.exp(-3.4 * dt));
+        e.rig.group.position.addScaledVector(e.velocity, dt);
+
+        if (e.phase === 'patrol') {
+          teleMat.opacity = 0;
+          e.cooldownTimer -= dt * cfg.enemyFireRateScale;
+          if (inFront && e.cooldownTimer <= 0 && dist < 56 && this.tokenPool.acquire(e.id)) {
+            e.phase = 'telegraph';
+            e.phaseTimer = 0.45;
+            this.sound.playTelegraphCharge();
+          }
+        } else if (e.phase === 'telegraph') {
+          e.phaseTimer -= dt;
+          const p = 1 - Math.max(0, e.phaseTimer / 0.45);
+          teleMat.opacity = 0.4 + p * 0.55;
+          e.rig.telegraphMesh.scale.setScalar(1.35 - p * 0.55);
+          if (e.phaseTimer <= 0) {
+            teleMat.opacity = 0;
+            this.fireEnemyBolt(e.rig.group.position, dirToPlayer, 44, false);
+            this.tokenPool.release(e.id);
+            e.phase = 'patrol';
+            e.cooldownTimer = 2.6 + Math.random() * 1.1;
+          }
+        }
+      } else if (e.archetype === 'orbiter') {
+        const sweep = Math.sin(this.elapsedClock * 0.95 * e.orbitSign + e.id) * 24;
+        _v3
+          .copy(this.shipPos)
+          .addScaledVector(_forward, 34)
+          .addScaledVector(_right, sweep);
+        _v3.y = THREE.MathUtils.clamp(
+          this.shipPos.y + Math.sin(this.elapsedClock * 1.4 + e.id) * 7,
+          -42,
+          46,
+        );
+        _v3.sub(e.rig.group.position);
+        const targetDist = _v3.length();
+        const speed = Math.min(20, targetDist * 0.95) * cfg.enemySpeedScale;
+        if (targetDist > 0.1) _v3.divideScalar(targetDist).multiplyScalar(speed);
+        e.velocity.lerp(_v3, 1 - Math.exp(-3.0 * dt));
+        e.rig.group.position.addScaledVector(e.velocity, dt);
+
+        if (e.phase === 'patrol') {
+          teleMat.opacity = 0;
+          e.cooldownTimer -= dt * cfg.enemyFireRateScale;
+          if (inFront && e.cooldownTimer <= 0 && dist < 64 && this.tokenPool.acquire(e.id)) {
+            e.phase = 'telegraph';
+            e.phaseTimer = 0.6;
+            this.sound.playTelegraphCharge();
+          }
+        } else if (e.phase === 'telegraph') {
+          e.phaseTimer -= dt;
+          const p = 1 - Math.max(0, e.phaseTimer / 0.6);
+          teleMat.opacity = 0.35 + p * 0.6;
+          e.rig.telegraphMesh.scale.setScalar(1.5 - p * 0.65);
+          if (e.phaseTimer <= 0) {
+            teleMat.opacity = 0;
+            _v3
+              .copy(this.shipPos)
+              .addScaledVector(this.shipVel, 0.25)
+              .sub(e.rig.group.position)
+              .normalize();
+            this.fireEnemyBolt(e.rig.group.position, _v3, 50, true);
+            this.tokenPool.release(e.id);
+            e.phase = 'patrol';
+            e.cooldownTimer = 3.2 + Math.random() * 1.2;
+          }
+        }
+      } else {
+        if (e.phase === 'patrol') {
+          teleMat.opacity = 0;
+          e.velocity.lerp(
+            _v3.copy(dirToPlayer).multiplyScalar(10.0 * cfg.enemySpeedScale),
+            1 - Math.exp(-2.2 * dt),
+          );
+          e.rig.group.position.addScaledVector(e.velocity, dt);
+          e.cooldownTimer -= dt * cfg.enemyFireRateScale;
+          if (inFront && e.cooldownTimer <= 0 && dist < 58 && this.tokenPool.acquire(e.id)) {
+            e.phase = 'telegraph';
+            e.phaseTimer = 0.75;
+            e.chargeDir.copy(dirToPlayer);
+            this.sound.playTelegraphCharge();
+          }
+        } else if (e.phase === 'telegraph') {
+          e.phaseTimer -= dt;
+          e.velocity.multiplyScalar(0.88);
+          e.rig.group.position.addScaledVector(e.velocity, dt);
+          if (e.phaseTimer > 0.28) {
+            e.chargeDir.copy(dirToPlayer);
+          }
+          const p = 1 - Math.max(0, e.phaseTimer / 0.75);
+          teleMat.opacity = 0.25 + p * 0.65;
+          if (e.phaseTimer <= 0) {
+            teleMat.opacity = 0;
+            e.phase = 'attack';
+            e.phaseTimer = 0.75;
+            e.velocity.copy(e.chargeDir).multiplyScalar(42 * cfg.enemySpeedScale);
+          }
+        } else if (e.phase === 'attack') {
+          e.phaseTimer -= dt;
+          e.rig.group.position.addScaledVector(e.velocity, dt);
+          if (Math.random() < 0.7) {
+            this.particles.emitDirectional(
+              e.rig.group.position,
+              _v3.copy(e.chargeDir).multiplyScalar(-8),
+              0xe66bff,
+              0.55,
+              0.24,
+            );
+          }
+          if (e.phaseTimer <= 0) {
+            this.tokenPool.release(e.id);
+            e.phase = 'recover';
+            e.phaseTimer = 1.4;
+          }
+        } else if (e.phase === 'recover') {
+          e.phaseTimer -= dt;
+          e.velocity.multiplyScalar(0.92);
+          e.rig.group.position.addScaledVector(e.velocity, dt);
+          if (e.phaseTimer <= 0) {
+            e.phase = 'patrol';
+            e.cooldownTimer = 2.8 + Math.random() * 1.2;
+          }
+        }
+      }
+
+      if (spheresOverlap(this.shipPos, 1.85, e.rig.group.position, e.radius)) {
+        _v3.subVectors(this.shipPos, e.rig.group.position).normalize();
+        this.shipVel.addScaledVector(_v3, 20);
+        e.velocity.addScaledVector(_v3, -14);
+        this.damagePlayer(1);
+      }
+    }
+  }
+
+  private fireEnemyBolt(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    speed: number,
+    heavy: boolean,
+  ): void {
+    const bolt = new THREE.Mesh(
+      this.enemyBoltGeo,
+      heavy ? this.enemyHeavyBoltMat : this.enemyBoltMat,
+    );
+    bolt.position.copy(origin).addScaledVector(dir, 1.8);
+    bolt.scale.setScalar(heavy ? 1.25 : 0.95);
+    this.add(bolt);
+
+    this.projectiles.push({
+      mesh: bolt,
+      velocity: dir.clone().multiplyScalar(speed),
+      life: 2.5,
+      fromPlayer: false,
+      damage: 1,
+      radius: heavy ? 0.65 : 0.5,
+    });
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      p.mesh.position.addScaledVector(p.velocity, dt);
+
+      let expired = p.life <= 0;
+
+      if (!expired) {
+        for (const ast of this.asteroidColliders) {
+          if (spheresOverlap(p.mesh.position, p.radius, ast.position, ast.radius)) {
+            this.particles.emitBurst(p.mesh.position, 5, 0x99aabb, 2, 8, 0.25, 0.25);
+            expired = true;
+            break;
+          }
+        }
+      }
+
+      if (!expired && p.fromPlayer) {
+        for (const enemy of this.enemies) {
+          if (enemy.phase === 'ko') continue;
+          if (spheresOverlap(p.mesh.position, p.radius, enemy.rig.group.position, enemy.radius + 0.55)) {
+            expired = true;
+            enemy.hp -= p.damage;
+            enemy.hitFlashTimer = 0.055;
+            enemy.velocity.addScaledVector(p.velocity, 0.06);
+            this.hud.flashReticle(true);
+
+            if (enemy.hp <= 0) {
+              this.tokenPool.release(enemy.id);
+              enemy.phase = 'ko';
+              enemy.phaseTimer = 0.38;
+              (enemy.rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+
+              const heavy = enemy.archetype === 'dreadnought';
+              const res = recordEnemyDestroyed(this.state, enemy.archetype);
+              this.state = res.state;
+              this.saveBestScore(this.state.bestScore);
+
+              this.sound.playEnemyExplosion(heavy);
+              this.hitstopTimer = heavy ? 0.055 : 0.035;
+              this.cameraTrauma = Math.min(1, this.cameraTrauma + (heavy ? 0.55 : 0.32));
+              this.particles.emitBurst(
+                enemy.rig.group.position,
+                heavy ? 26 : 16,
+                heavy ? 0xe66bff : 0xff7b4d,
+                6,
+                24,
+                heavy ? 0.72 : 0.52,
+                0.6,
+              );
+            } else {
+              this.sound.playEnemyHit();
+              this.particles.emitBurst(p.mesh.position, 6, 0x45f0ff, 4, 12, 0.35, 0.24);
+            }
+            break;
+          }
+        }
+      }
+
+      if (!expired && !p.fromPlayer) {
+        if (spheresOverlap(p.mesh.position, p.radius, this.shipPos, 1.75)) {
+          expired = true;
+          this.damagePlayer(p.damage);
+        }
+      }
+
+      if (expired) {
+        this.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private damagePlayer(amount: number): void {
+    const res = applyPlayerDamage(this.state, amount);
+    if (!res.applied) return;
+
+    this.state = res.state;
+    this.saveBestScore(this.state.bestScore);
+    this.sound.playPlayerDamage();
+    this.shieldFlashTimer = 0.35;
+    this.hitstopTimer = 0.048;
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.62);
+    this.particles.emitBurst(this.shipPos, 18, 0xff4d6d, 5, 18, 0.48, 0.45);
+
+    if (res.defeated) {
+      this.shipRig.group.visible = false;
+      this.sound.playDefeatSting();
+      this.particles.emitBurst(this.shipPos, 32, 0xffa630, 8, 28, 0.8, 0.75);
+      this.pendingDefeat = true;
+      this.defeatBeatTimer = 0.55;
+      document.exitPointerLock?.();
+    }
+  }
+
+  private checkRealmPortals(dt: number): void {
+    if (this.warpCooldown > 0) return;
+
+    for (const portal of this.realmPortals) {
+      const dist = this.shipPos.distanceTo(portal.position);
+      const isOpen = portal.targetRealm !== 'ascent' || this.state.ascentUnlocked;
+
+      // Gentle magnetic vortex capture funnel so approaching an open portal glides smoothly into it
+      if (isOpen && dist < 36 && dist > 21) {
+        _v1.subVectors(portal.position, this.shipPos).normalize();
+        this.shipPos.addScaledVector(_v1, 20 * dt);
+      }
+
+      const triggerRadius = portal.targetRealm === 'ascent' ? 22.0 : 21.5;
+      if (dist > triggerRadius) continue;
+
+      if (portal.targetRealm === 'ascent') {
+        if (!this.state.ascentUnlocked) {
+          // Physical barrier deflection: NEVER clip silently through a sealed portal
+          _v1.subVectors(this.shipPos, portal.position);
+          if (_v1.lengthSq() < 0.01) _v1.set(0, 0, 1);
+          _v1.normalize();
+          this.shipPos.copy(portal.position).addScaledVector(_v1, 24.5);
+          this.shipVel.copy(_v1).multiplyScalar(34);
+          this.shieldFlashTimer = 0.35;
+          this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.38);
+          this.warpCooldown = 0.65;
+          this.sound.playTelegraphCharge();
+          this.particles.emitBurst(this.shipPos, 20, 0xffa630, 6, 22, 0.5, 0.45);
+          const remaining = Math.max(
+            0,
+            this.state.totalRelicsGoal - this.state.totalRelicsCollected,
+          );
+          this.hud.showBanner(
+            `YÜKSELİŞ ÇEKİRDEĞİ MÜHÜRLÜ · ${remaining} KALINTI DAHA TOPLA`,
+            2800,
+          );
+          return;
+        }
+
+        const ascent = enterAscentCore(this.state);
+        if (!ascent.victory) return;
+        this.state = ascent.state;
+        this.saveBestScore(this.state.bestScore);
+        const finaleRes = syncOdysseyProgress(this.odyssey, {
+          realm: this.state.realm,
+          mode: this.state.mode,
+          totalRelicsCollected: this.state.totalRelicsCollected,
+          totalWondersDiscovered: this.state.totalWondersDiscovered,
+          ascentCompleted: true,
+        });
+        this.applyOdysseyTransition(finaleRes);
+        void this.triggerGeminiNarration({ eventType: 'odyssey_finale', force: true });
+        this.hud.triggerWarpFlash('#ffd25a');
+        this.sound.playVictoryFanfare();
+        document.exitPointerLock?.();
+        this.hud.syncState(this.state);
+        return;
+      }
+
+      // Active Realm Warp Portal -> immediate hyperspace jump into destination realm's map!
+      const warp = travelToRealm(this.state, portal.targetRealm);
+      if (!warp.traveled) return;
+
+      this.state = warp.state;
+      this.saveBestScore(this.state.bestScore);
+      this.warpCooldown = 1.1;
+      this.cameraTrauma = 0.35;
+      this.hud.triggerWarpFlash(portal.colorCss);
+      this.sound.playWarpUnlock();
+
+      this.resetShipToSpawn(22, 30);
+      this.buildRealmWorld(portal.targetRealm);
+      this.particles.emitBurst(this.shipPos, 30, portal.colorHex, 10, 34, 0.72, 0.68);
+      this.hud.syncState(this.state);
+      this.renderRadar();
+
+      if (!xb.core.renderer.xr.isPresenting) {
+        xb.core.camera.position.set(0, 3.6, 32.5);
+        this.camCurrentLook.set(0, 0.6, -12);
+        xb.core.camera.lookAt(this.camCurrentLook);
+      }
+
+      const destCfg = getRealmConfig(portal.targetRealm);
+      if (warp.firstDiscovery) {
+        this.hud.showBanner(
+          `YENİ DİYAR KEŞFEDİLDİ: ${destCfg.name} (+${warp.bonusPoints} · +1 KALKAN)`,
+          3400,
+        );
+      } else {
+        this.hud.showBanner(`${destCfg.name} DİYARINA GEÇİLDİ`, 2400);
+      }
+
+      const jumpOdyssey = syncOdysseyProgress(this.odyssey, {
+        realm: this.state.realm,
+        mode: this.state.mode,
+        totalRelicsCollected: this.state.totalRelicsCollected,
+        totalWondersDiscovered: this.state.totalWondersDiscovered,
+      });
+      this.applyOdysseyTransition(jumpOdyssey);
+      void this.triggerGeminiNarration({
+        eventType: 'realm_jump',
+        targetName: destCfg.name,
+        targetKind: destCfg.subtitle,
+      });
+      return;
+    }
+  }
+
+  private updateChaseCamera(dt: number, boostActive: boolean): void {
+    const camera = xb.core.camera;
+    if (xb.core.renderer.xr.isPresenting) return;
+
+    const targetFov = boostActive ? 80 : 62;
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 6.2, dt);
+      camera.updateProjectionMatrix();
+    }
+
+    _euler.set(this.shipPitch * 0.75, this.shipYaw, 0, 'YXZ');
+    _quat.setFromEuler(_euler);
+
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const portraitPad = aspect < 1 ? 1 - aspect : 0;
+    const camBack = (boostActive ? 11.2 : 9.1) + portraitPad * 9.5;
+    const camUp = 3.2 + portraitPad * 2.1;
+
+    _camDesiredPos
+      .set(0, camUp, camBack)
+      .applyQuaternion(_quat)
+      .add(this.shipPos);
+    _camDesiredLook
+      .set(0, 0.85, -34)
+      .applyQuaternion(_quat)
+      .add(this.shipPos);
+
+    const camDamp = 1 - Math.exp(-8.5 * dt);
+    camera.position.lerp(_camDesiredPos, camDamp);
+    this.camCurrentLook.lerp(_camDesiredLook, camDamp);
+    camera.lookAt(this.camCurrentLook);
+
+    if (this.cameraTrauma > 0.005) {
+      const shake = this.cameraTrauma * this.cameraTrauma;
+      camera.position.x += (Math.random() - 0.5) * shake * 0.9;
+      camera.position.y += (Math.random() - 0.5) * shake * 0.9;
+      camera.rotation.z += (Math.random() - 0.5) * shake * 0.06;
+    }
+  }
+
+  private renderRadar(): void {
+    this.radarBlips.length = 0;
+
+    // Plot all monumental planets in the current Milky Way star system first (rendered beneath markers)
+    const activeSolar = this.solarSystems[this.state.realm];
+    if (activeSolar) {
+      for (const planet of activeSolar.planetBodies) {
+        this.radarBlips.push({
+          dx: planet.position.x - this.shipPos.x,
+          dz: planet.position.z - this.shipPos.z,
+          kind: 'planet',
+          color: planet.colorCss,
+          radius: planet.radius,
+        });
+      }
+    }
+
+    for (const portal of this.realmPortals) {
+      this.radarBlips.push({
+        dx: portal.position.x - this.shipPos.x,
+        dz: portal.position.z - this.shipPos.z,
+        kind: 'gate',
+        color:
+          portal.targetRealm === 'ascent' && !this.state.ascentUnlocked
+            ? '#f5a623'
+            : portal.colorCss,
+      });
+    }
+
+    for (const w of this.wonders) {
+      if (w.discovered) continue;
+      this.radarBlips.push({
+        dx: w.position.x - this.shipPos.x,
+        dz: w.position.z - this.shipPos.z,
+        kind: 'wonder',
+        color: hexToCss(w.def.colorHex),
+      });
+    }
+
+    for (const r of this.relics) {
+      if (r.collected) continue;
+      this.radarBlips.push({
+        dx: r.rig.group.position.x - this.shipPos.x,
+        dz: r.rig.group.position.z - this.shipPos.z,
+        kind: 'relic',
+      });
+    }
+
+    for (const e of this.enemies) {
+      if (e.phase === 'ko') continue;
+      this.radarBlips.push({
+        dx: e.rig.group.position.x - this.shipPos.x,
+        dz: e.rig.group.position.z - this.shipPos.z,
+        kind: 'enemy',
+      });
+    }
+
+    this.hud.drawRadar(this.radarBlips, this.shipYaw);
+  }
+
+  private async checkGeminiBackendStatus(): Promise<void> {
+    try {
+      const status = await fetchOdysseyStatus();
+      this.geminiConfigured = status.geminiConfigured;
+      this.hud.setCommsStatus(
+        status.geminiConfigured ? 'GEMİNİ ÇEVRİMİÇİ' : 'GEMİNİ ANAHTARI BEKLİYOR',
+        status.geminiConfigured,
+      );
+    } catch {
+      this.geminiConfigured = false;
+      this.hud.setCommsStatus('BAĞLANTI BEKLENİYOR', false);
+    }
+  }
+
+  private applyOdysseyTransition(res: OdysseyTransitionResult): void {
+    this.odyssey = res.state;
+    this.hud.syncOdyssey(this.odyssey, this.state.mode);
+
+    if (res.advancedChapter) {
+      this.sound.playWarpUnlock();
+      const nextDef = getOdysseyChapterDef(this.odyssey.chapter);
+      this.hud.appendCommsEntry({
+        kind: 'narration',
+        title: `BÖLÜM ${res.advancedChapter.roman} TAMAMLANDI`,
+        text: `${res.advancedChapter.completionNote} Sıradaki hedef: Bölüm ${nextDef.roman} — ${nextDef.title}.`,
+      });
+      this.hud.showBanner(
+        res.odysseyCompletedNow
+          ? 'SAMANYOLU ODİSESİ TAMAMLANDI!'
+          : `YENİ BÖLÜM: BÖLÜM ${nextDef.roman} · ${nextDef.title}`,
+        4200,
+      );
+    }
+
+    if (res.unlockedChoice) {
+      this.input.clearAll();
+      this.hud.showOdysseyChoiceModal(res.unlockedChoice);
+    }
+  }
+
+  private handleSelectOdysseyChoice(choiceId: OdysseyChoiceId): void {
+    const applied = applyOdysseyChoice(this.odyssey, choiceId);
+    if (!applied.chosen) return;
+
+    this.odyssey = applied.state;
+    this.hud.hideOdysseyChoiceModal();
+    this.hud.syncOdyssey(this.odyssey, this.state.mode);
+
+    const nextScore = this.state.score + applied.chosen.bonusScore;
+    this.state = {
+      ...this.state,
+      score: nextScore,
+      bestScore: Math.max(this.state.bestScore, nextScore),
+    };
+    this.saveBestScore(this.state.bestScore);
+    this.hud.syncState(this.state);
+
+    this.sound.playDiscoveryChime();
+    this.hud.showBanner(
+      `${applied.chosen.title} AKTİF · ${applied.chosen.effectLabel}`,
+      4200,
+    );
+    void this.triggerGeminiNarration({
+      eventType: 'chapter_complete',
+      choiceTaken: applied.chosen.narrativeSummary,
+      force: true,
+    });
+  }
+
+  private getNearestPlanetInfo(): { name?: string; dist?: number } {
+    const activeSolar = this.solarSystems?.[this.state.realm];
+    if (!activeSolar || activeSolar.planetBodies.length === 0) return {};
+    let nearestName: string | undefined;
+    let nearestDist = Infinity;
+    for (const p of activeSolar.planetBodies) {
+      const d = this.shipPos.distanceTo(p.position);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearestName = p.name;
+      }
+    }
+    return { name: nearestName, dist: Number.isFinite(nearestDist) ? Math.round(nearestDist) : undefined };
+  }
+
+  private async triggerGeminiNarration(opts: {
+    eventType: OdysseyNarratePayload['eventType'];
+    targetName?: string;
+    targetKind?: string;
+    choiceTaken?: string;
+    force?: boolean;
+  }): Promise<void> {
+    if (!this.geminiConfigured && !opts.force) return;
+    const now = performance.now();
+    if (!opts.force && (this.narrationInFlight || now - this.lastNarrationAt < 6500)) {
+      return;
+    }
+
+    const sessionId = this.runSessionId;
+    this.narrationInFlight = true;
+    this.lastNarrationAt = now;
+
+    const realmCfg = getRealmConfig(this.state.realm);
+    const chapterDef = getOdysseyChapterDef(this.odyssey.chapter);
+    const payload: OdysseyNarratePayload = {
+      eventType: opts.eventType,
+      chapterNumber: chapterDef.number,
+      chapterTitle: chapterDef.title,
+      realmName: realmCfg.name,
+      realmSubtitle: realmCfg.subtitle,
+      targetName: opts.targetName,
+      targetKind: opts.targetKind,
+      choiceTaken: opts.choiceTaken,
+      stats: {
+        relics: this.state.totalRelicsCollected,
+        relicsGoal: this.state.totalRelicsGoal,
+        wonders: this.state.totalWondersDiscovered,
+        wondersGoal: this.state.totalWondersGoal,
+        planetsVisited: this.odyssey.visitedPlanetTotal,
+        mode: this.state.mode,
+      },
+    };
+
+    try {
+      const narration = await requestOdysseyNarration(payload);
+      if (sessionId !== this.runSessionId) return;
+      this.geminiConfigured = true;
+      this.hud.setCommsStatus('GEMİNİ ÇEVRİMİÇİ', true);
+      if (narration.transmission) {
+        this.hud.showGeminiTransmission(
+          narration.title || chapterDef.title,
+          narration.transmission,
+          narration.scienceNote,
+          6800,
+        );
+      }
+    } catch {
+      // Automatic background transmissions fail silently into status indicator;
+      // interactive Captain chat surfaces explicit error messages.
+    } finally {
+      this.narrationInFlight = false;
+    }
+  }
+
+  private async handleSendCommsMessage(message: string): Promise<void> {
+    const clean = message.trim();
+    if (!clean) return;
+
+    const sessionId = this.runSessionId;
+    this.hud.appendCommsEntry({ kind: 'user', text: clean });
+    this.hud.setCommsLoading(true);
+
+    const realmCfg = getRealmConfig(this.state.realm);
+    const chapterDef = getOdysseyChapterDef(this.odyssey.chapter);
+    const nearest = this.getNearestPlanetInfo();
+
+    try {
+      const response = await sendOdysseyComms({
+        message: clean,
+        history: this.commsHistory.slice(-6),
+        context: {
+          realmName: realmCfg.name,
+          realmSubtitle: realmCfg.subtitle,
+          chapterNumber: chapterDef.number,
+          chapterTitle: chapterDef.title,
+          chapterObjective: getOdysseyObjectiveText(this.odyssey, this.state.mode),
+          nearestPlanet: nearest.name,
+          nearestPlanetDist: nearest.dist,
+          relics: this.state.totalRelicsCollected,
+          relicsGoal: this.state.totalRelicsGoal,
+          wonders: this.state.totalWondersDiscovered,
+          wondersGoal: this.state.totalWondersGoal,
+          visitedPlanets: getAllVisitedPlanetNames(this.odyssey),
+          choicesSummary: [...this.odyssey.choiceSummaries],
+          mode: this.state.mode,
+        },
+      });
+      if (sessionId !== this.runSessionId) return;
+
+      this.geminiConfigured = true;
+      this.hud.setCommsStatus('GEMİNİ ÇEVRİMİÇİ', true);
+      this.commsHistory.push({ role: 'user', text: clean });
+      this.commsHistory.push({ role: 'assistant', text: response.reply });
+      if (this.commsHistory.length > 12) {
+        this.commsHistory.splice(0, this.commsHistory.length - 12);
+      }
+      this.hud.appendCommsEntry({
+        kind: 'assistant',
+        title: 'ASTRAEA-IX',
+        text: response.reply,
+      });
+    } catch (err) {
+      if (sessionId !== this.runSessionId) return;
+      const errMsg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'ASTRAEA-IX iletişim hattı şu anda yanıt veremiyor.';
+      this.hud.appendCommsEntry({
+        kind: 'error',
+        title: 'İLETİŞİM HATASI',
+        text: errMsg,
+      });
+    } finally {
+      if (sessionId === this.runSessionId) {
+        this.hud.setCommsLoading(false);
+      }
+    }
+  }
+
+  override dispose(): void {
+    this.input.detach();
+    this.hud?.dispose();
+    this.particles.dispose();
+    this.clearDynamicEntities();
+    if (this.scannerPulse) {
+      this.remove(this.scannerPulse.mesh);
+      this.scannerPulse.mesh.geometry.dispose();
+      this.scannerPulse.material.dispose();
+    }
+    if (this.solarSystems) {
+      for (const sys of Object.values(this.solarSystems)) {
+        this.remove(sys.group);
+        disposeRealmSolarSystem(sys);
+      }
+    }
+    if (this.spaceDust) {
+      this.remove(this.spaceDust);
+      this.spaceDust.geometry.dispose();
+      (this.spaceDust.material as THREE.Material).dispose();
+    }
+    if (this.stars) {
+      this.remove(this.stars);
+      this.stars.geometry.dispose();
+      (this.stars.material as THREE.Material).dispose();
+    }
+    if (this.nebulaDome) {
+      this.remove(this.nebulaDome);
+      this.nebulaDome.geometry.dispose();
+      (this.nebulaDome.material as THREE.Material).dispose();
+    }
+    this.hullBumpTex?.dispose();
+    this.asteroidBumpTex?.dispose();
+    this.envRenderTarget?.dispose();
+    this.playerBoltGeo?.dispose();
+    this.playerBoltMat?.dispose();
+    this.enemyBoltGeo?.dispose();
+    this.enemyBoltMat?.dispose();
+    this.enemyHeavyBoltMat?.dispose();
+  }
+}
