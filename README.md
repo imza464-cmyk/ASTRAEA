@@ -57,6 +57,7 @@ Samanyolu’nun dört büyük sarmal koluna yayılan, Three.js, WebXR ve Gemini 
    ```bash
    npm run dev
    ```
+   > Yerelde yalnızca kendi bilgisayarından erişmek istersen `HOST=127.0.0.1 npm run dev` komutunu kullanabilirsin.
 
 4. Üretim derlemesi ve çalıştırma:
    ```bash
@@ -68,5 +69,5 @@ Samanyolu’nun dört büyük sarmal koluna yayılan, Three.js, WebXR ve Gemini 
 
 ```bash
 npm run lint
-npx tsx --test src/game/spaceRules.test.ts src/game/odysseyStory.test.ts
+npm test
 ```
