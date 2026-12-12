@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ODYSSEY_CHAPTERS,
+  applyAiBranchInfluence,
   applyOdysseyChoice,
   createInitialOdysseyState,
   getAllVisitedPlanetNames,
+  getOdysseyBranchDef,
   getOdysseyObjectiveText,
   getOdysseyProgressRatio,
+  recordAiSignalDecoded,
   recordPlanetOrbitVisit,
+  setOdysseyAiWaypoint,
   syncOdysseyProgress,
 } from './odysseyStory.ts';
 
@@ -114,7 +118,8 @@ test('Explore mode completes all 5 Odyssey chapters with both branching choices 
   assert.equal(finale.state.odysseyCompleted, true);
   assert.equal(getOdysseyProgressRatio(finale.state, 'explore'), 1);
   assert.deepEqual(getAllVisitedPlanetNames(finale.state), ['Aurelia Prime', 'Cryo-IX', 'Pyroclast']);
-  assert.ok(getOdysseyObjectiveText(finale.state, 'explore').includes('Tamamlandı'));
+  assert.equal(finale.state.branch, 'explorer');
+  assert.ok(getOdysseyObjectiveText(finale.state, 'explore').includes('YILDIZ HARİTACISI FİNALİ'));
 });
 
 test('Combat mode progresses Chapters 1 & 3 using Star Relics instead of Cosmic Wonders', () => {
@@ -132,6 +137,7 @@ test('Combat mode progresses Chapters 1 & 3 using Star Relics instead of Cosmic 
   assert.equal(ch1.state.chapter, 2);
   state = applyOdysseyChoice(ch1.state, 'velocity').state;
   assert.equal(state.speedMult, 1.18);
+  assert.equal(state.branch, 'vanguard');
 
   // Chapter 2 & 3 in combat mode
   state = syncOdysseyProgress(state, {
@@ -154,3 +160,23 @@ test('Combat mode progresses Chapters 1 & 3 using Star Relics instead of Cosmic 
   state = applyOdysseyChoice(ch3.state, 'archive').state;
   assert.equal(state.bonusScoreAwarded, 1600);
 });
+
+test('ASTRAEA-IX comms directives shift Odyssey branch, lock waypoints, and track decoded AI signals', () => {
+  let state = createInitialOdysseyState();
+  assert.equal(state.branch, 'undecided');
+
+  // AI conversation shifts branch toward archivist and updates flavor
+  const shift1 = applyAiBranchInfluence(state, 'archivist', 2);
+  assert.equal(shift1.branchChanged, true);
+  assert.equal(shift1.state.branch, 'archivist');
+  assert.equal(getOdysseyBranchDef(shift1.state.branch).badge, 'ARŞİV YOLU');
+  state = shift1.state;
+
+  // Setting an AI waypoint for a decoded signal and capturing it clears signal waypoint and increments counter
+  state = setOdysseyAiWaypoint(state, { label: 'KUANTUM YANKI', kind: 'signal' });
+  assert.equal(state.activeAiWaypoint?.label, 'KUANTUM YANKI');
+  state = recordAiSignalDecoded(state);
+  assert.equal(state.decodedAiSignals, 1);
+  assert.equal(state.activeAiWaypoint, null);
+});
+

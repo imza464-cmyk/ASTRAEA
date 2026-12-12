@@ -166,3 +166,161 @@ export class SlidingWindowRateLimiter {
     }
   }
 }
+
+export interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+/**
+ * Bounded LRU + TTL cache for repeated narration milestones so high concurrency
+ * serves common story beats instantaneously without burning Gemini API quota.
+ */
+export class BoundedTtlCache<T> {
+  private readonly maxEntries: number;
+  private readonly ttlMs: number;
+  private readonly entries = new Map<string, CacheEntry<T>>();
+
+  constructor(maxEntries = 300, ttlMs = 30 * 60_000) {
+    this.maxEntries = Math.max(1, maxEntries);
+    this.ttlMs = Math.max(1000, ttlMs);
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: string, now = Date.now()): T | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= now) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    // Refresh recency for LRU eviction
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: string, value: T, now = Date.now()): void {
+    this.entries.delete(key);
+    this.entries.set(key, { value, expiresAt: now + this.ttlMs });
+    if (this.entries.size > this.maxEntries) {
+      for (const [k, entry] of this.entries.entries()) {
+        if (entry.expiresAt <= now) {
+          this.entries.delete(k);
+        }
+        if (this.entries.size <= this.maxEntries) return;
+      }
+      for (const k of this.entries.keys()) {
+        if (this.entries.size <= this.maxEntries) break;
+        this.entries.delete(k);
+      }
+    }
+  }
+}
+
+export function buildNarrationCacheKey(parts: {
+  eventType: string;
+  chapterNumber: number;
+  realmName: string;
+  targetName: string;
+  choiceTaken: string;
+  branch: string;
+  mode: string;
+}): string {
+  return [
+    parts.eventType,
+    String(parts.chapterNumber),
+    parts.realmName,
+    parts.targetName,
+    parts.choiceTaken,
+    parts.branch,
+    parts.mode,
+  ]
+    .map((p) => p.trim().toLowerCase())
+    .join('|');
+}
+
+export type CommsDirectiveAction =
+  | 'none'
+  | 'set_waypoint'
+  | 'decode_anomaly'
+  | 'boost_overdrive'
+  | 'shift_branch';
+
+export type CommsBranchAffinity = 'explorer' | 'vanguard' | 'archivist';
+
+export interface SanitizedCommsDirective {
+  action: CommsDirectiveAction;
+  targetName?: string;
+  signalTitle?: string;
+  signalLore?: string;
+  branch?: CommsBranchAffinity;
+}
+
+const VALID_ACTIONS = new Set<CommsDirectiveAction>([
+  'none',
+  'set_waypoint',
+  'decode_anomaly',
+  'boost_overdrive',
+  'shift_branch',
+]);
+
+const VALID_BRANCHES = new Set<CommsBranchAffinity>(['explorer', 'vanguard', 'archivist']);
+
+export function sanitizeCommsDirective(
+  raw: unknown,
+  allowedTargets: readonly string[] = [],
+): SanitizedCommsDirective {
+  if (!raw || typeof raw !== 'object') {
+    return { action: 'none' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawAction = sanitizeShortText(obj.action, 32).toLowerCase() as CommsDirectiveAction;
+  const action: CommsDirectiveAction = VALID_ACTIONS.has(rawAction) ? rawAction : 'none';
+
+  const rawBranch = sanitizeShortText(obj.branch, 24).toLowerCase() as CommsBranchAffinity;
+  const branch = VALID_BRANCHES.has(rawBranch) ? rawBranch : undefined;
+
+  if (action === 'set_waypoint') {
+    const requested = sanitizeShortText(obj.targetName, 72);
+    const matched =
+      allowedTargets.find((t) => t.toLowerCase() === requested.toLowerCase()) ??
+      allowedTargets.find((t) => t.toLowerCase().includes(requested.toLowerCase()) && requested.length >= 3) ??
+      allowedTargets[0];
+    if (!matched) {
+      return { action: 'none', branch };
+    }
+    return { action: 'set_waypoint', targetName: matched, branch };
+  }
+
+  if (action === 'decode_anomaly') {
+    return {
+      action: 'decode_anomaly',
+      signalTitle: sanitizeShortText(obj.signalTitle, 64) || 'KUANTUM YANKI SİNYALİ',
+      signalLore:
+        sanitizeShortText(obj.signalLore, 220) ||
+        'ASTRAEA-IX tarafından çözümlenen kadim yıldız frekansı geminin ön rotasındaki uzay boşluğunda belirdi.',
+      branch: branch ?? 'explorer',
+    };
+  }
+
+  if (action === 'boost_overdrive') {
+    return {
+      action: 'boost_overdrive',
+      branch: branch ?? 'vanguard',
+    };
+  }
+
+  if (action === 'shift_branch' && branch) {
+    return {
+      action: 'shift_branch',
+      branch,
+    };
+  }
+
+  return { action: 'none', branch };
+}
+

@@ -68,12 +68,16 @@ import {
   type RealmId,
 } from './spaceRules';
 import {
+  applyAiBranchInfluence,
   applyOdysseyChoice,
   createInitialOdysseyState,
   getAllVisitedPlanetNames,
+  getOdysseyBranchDef,
   getOdysseyChapterDef,
   getOdysseyObjectiveText,
+  recordAiSignalDecoded,
   recordPlanetOrbitVisit,
+  setOdysseyAiWaypoint,
   syncOdysseyProgress,
   type OdysseyChoiceId,
   type OdysseyState,
@@ -83,9 +87,16 @@ import {
   fetchOdysseyStatus,
   requestOdysseyNarration,
   sendOdysseyComms,
+  type AiCommsDirective,
   type CommsHistoryEntry,
   type OdysseyNarratePayload,
 } from '../services/odysseyAiClient';
+import {
+  animateAiSignalBeacon,
+  createAiSignalBeacon,
+  disposeAiSignalBeacon,
+  type AiSignalBeaconRig,
+} from './aiSignalBeacon';
 
 // Pre-allocated scratch math helpers (zero per-frame GC)
 const _v1 = new THREE.Vector3();
@@ -216,6 +227,12 @@ export class SpaceAdventureScript extends xb.Script {
   private narrationInFlight = false;
   private lastNarrationAt = 0;
   private runSessionId = 0;
+  private aiSignalBeacon: AiSignalBeaconRig | null = null;
+  private aiSignalSign: PortalSignRig | null = null;
+  private aiWaypointPos: THREE.Vector3 | null = null;
+  private aiWaypointKind: 'planet' | 'portal' | 'signal' | null = null;
+  private aiWaypointLabel: string | null = null;
+  private aiOverdriveTimer = 0;
   private shipRig!: PlayerShipRig;
   private nebulaDome!: THREE.Mesh;
   private stars!: THREE.Points;
@@ -513,6 +530,8 @@ export class SpaceAdventureScript extends xb.Script {
     this.commsHistory.length = 0;
     this.narrationInFlight = false;
     this.lastNarrationAt = 0;
+    this.aiOverdriveTimer = 0;
+    this.clearAiWaypointAndBeacon();
 
     this.state = startNewRun(this.state);
     this.resetShipToSpawn(0);
@@ -521,6 +540,7 @@ export class SpaceAdventureScript extends xb.Script {
     this.hud.clearCommsLog();
     this.hud.syncState(this.state);
     this.hud.syncOdyssey(this.odyssey, this.state.mode);
+    this.hud.updateAiWaypointHud(null, null);
     this.renderRadar();
 
     const ch1 = getOdysseyChapterDef(1);
@@ -650,6 +670,7 @@ export class SpaceAdventureScript extends xb.Script {
       this.crystalMesh = null;
     }
 
+    this.clearAiWaypointAndBeacon();
     this.asteroidColliders = [];
     this.tokenPool.clear();
     this.particles.clear();
@@ -1006,7 +1027,10 @@ export class SpaceAdventureScript extends xb.Script {
       return;
     }
 
-    const boostRequested = this.input.isBoostHeld();
+    if (this.aiOverdriveTimer > 0) {
+      this.aiOverdriveTimer = Math.max(0, this.aiOverdriveTimer - dt);
+    }
+    const boostRequested = this.input.isBoostHeld() || this.aiOverdriveTimer > 0;
     const timerResult = tickRunTimers(this.state, dt, boostRequested);
     this.state = timerResult.state;
     const boostActive = timerResult.boostActive;
@@ -1020,6 +1044,7 @@ export class SpaceAdventureScript extends xb.Script {
     this.updatePlayerFlight(dt, boostActive);
     this.updateChaseCamera(dt, boostActive);
     this.updateRelics(dt);
+    this.updateAiSignalAndWaypoint(dt);
 
     if (this.state.mode === 'explore') {
       this.updateExploreScanner(dt);
@@ -1468,6 +1493,14 @@ export class SpaceAdventureScript extends xb.Script {
       if (this.scannerOrigin.distanceTo(wonder.position) <= this.scannerRadius) {
         this.discoverWonder(wonder);
       }
+    }
+
+    if (
+      this.aiSignalBeacon &&
+      !this.aiSignalBeacon.captured &&
+      this.scannerOrigin.distanceTo(this.aiSignalBeacon.position) <= this.scannerRadius
+    ) {
+      this.captureAiSignalBeacon();
     }
 
     if (this.scannerRadius >= maxRange) {
@@ -2156,6 +2189,22 @@ export class SpaceAdventureScript extends xb.Script {
       });
     }
 
+    if (this.aiSignalBeacon && !this.aiSignalBeacon.captured) {
+      this.radarBlips.push({
+        dx: this.aiSignalBeacon.position.x - this.shipPos.x,
+        dz: this.aiSignalBeacon.position.z - this.shipPos.z,
+        kind: 'ai_signal',
+        color: '#38f2d4',
+      });
+    } else if (this.aiWaypointPos) {
+      this.radarBlips.push({
+        dx: this.aiWaypointPos.x - this.shipPos.x,
+        dz: this.aiWaypointPos.z - this.shipPos.z,
+        kind: 'waypoint',
+        color: '#f5a623',
+      });
+    }
+
     this.hud.drawRadar(this.radarBlips, this.shipYaw);
   }
 
@@ -2271,6 +2320,7 @@ export class SpaceAdventureScript extends xb.Script {
       targetName: opts.targetName,
       targetKind: opts.targetKind,
       choiceTaken: opts.choiceTaken,
+      branch: this.odyssey.branch,
       stats: {
         relics: this.state.totalRelicsCollected,
         relicsGoal: this.state.totalRelicsGoal,
@@ -2302,6 +2352,232 @@ export class SpaceAdventureScript extends xb.Script {
     }
   }
 
+  private clearAiWaypointAndBeacon(): void {
+    if (this.aiSignalBeacon) {
+      this.remove(this.aiSignalBeacon.group);
+      disposeAiSignalBeacon(this.aiSignalBeacon);
+      this.aiSignalBeacon = null;
+    }
+    if (this.aiSignalSign) {
+      this.remove(this.aiSignalSign.sprite);
+      this.aiSignalSign.texture.dispose();
+      this.aiSignalSign.sprite.material.dispose();
+      this.aiSignalSign = null;
+    }
+    this.aiWaypointPos = null;
+    this.aiWaypointKind = null;
+    this.aiWaypointLabel = null;
+    this.hud?.updateAiWaypointHud(null, null);
+  }
+
+  private getCurrentRealmTargetList(): string[] {
+    const targets: string[] = [];
+    const activeSolar = this.solarSystems?.[this.state.realm];
+    if (activeSolar) {
+      for (const planet of activeSolar.planetBodies) {
+        targets.push(planet.name);
+      }
+    }
+    for (const portal of this.realmPortals) {
+      targets.push(portal.label);
+    }
+    return targets;
+  }
+
+  private resolveTargetPosition(
+    targetName: string,
+  ): { position: THREE.Vector3; label: string; kind: 'planet' | 'portal' } | null {
+    const needle = targetName.trim().toLowerCase();
+    const activeSolar = this.solarSystems?.[this.state.realm];
+    if (activeSolar) {
+      const planet = activeSolar.planetBodies.find(
+        (p) => p.name.toLowerCase() === needle || p.name.toLowerCase().includes(needle),
+      );
+      if (planet) {
+        return { position: planet.position, label: planet.name, kind: 'planet' };
+      }
+    }
+    const portal = this.realmPortals.find(
+      (p) => p.label.toLowerCase() === needle || p.label.toLowerCase().includes(needle),
+    );
+    if (portal) {
+      return { position: portal.position, label: portal.label, kind: 'portal' };
+    }
+    return null;
+  }
+
+  private spawnAiSignalAhead(title: string, lore: string): void {
+    this.clearAiWaypointAndBeacon();
+
+    _euler.set(this.shipPitch * 0.4, this.shipYaw, 0, 'YXZ');
+    _quat.setFromEuler(_euler);
+    _forward.set(0, 0, -1).applyQuaternion(_quat).normalize();
+    _right.set(1, 0, 0).applyQuaternion(_quat).normalize();
+
+    const spawnPos = this.shipPos
+      .clone()
+      .addScaledVector(_forward, 195)
+      .addScaledVector(_right, (Math.random() - 0.5) * 44);
+    spawnPos.y = THREE.MathUtils.clamp(spawnPos.y + 8, -32, 68);
+
+    const beacon = createAiSignalBeacon(title, lore, spawnPos, 0x38f2d4);
+    this.add(beacon.group);
+    this.aiSignalBeacon = beacon;
+
+    const sign = createPortalSignSprite(title, 'ASTRAEA-IX GİZLİ SİNYAL · YAKLAŞ VEYA TARA', '#38f2d4');
+    sign.sprite.scale.set(30, 7.8, 1);
+    sign.sprite.position.set(spawnPos.x, spawnPos.y + 15, spawnPos.z);
+    this.add(sign.sprite);
+    this.aiSignalSign = sign;
+
+    this.aiWaypointPos = beacon.position;
+    this.aiWaypointKind = 'signal';
+    this.aiWaypointLabel = title;
+    this.odyssey = setOdysseyAiWaypoint(this.odyssey, { label: title, kind: 'signal' });
+    this.hud.syncOdyssey(this.odyssey, this.state.mode);
+    this.hud.updateAiWaypointHud(title, 'signal', this.shipPos.distanceTo(spawnPos));
+  }
+
+  private captureAiSignalBeacon(): void {
+    if (!this.aiSignalBeacon || this.aiSignalBeacon.captured) return;
+    const beacon = this.aiSignalBeacon;
+    beacon.captured = true;
+
+    const nextScore = this.state.score + 350;
+    this.state = {
+      ...this.state,
+      score: nextScore,
+      bestScore: Math.max(this.state.bestScore, nextScore),
+    };
+    this.saveBestScore(this.state.bestScore);
+    this.odyssey = recordAiSignalDecoded(this.odyssey);
+
+    this.sound.playDiscoveryChime();
+    this.particles.emitBurst(beacon.position, 32, 0x38f2d4, 8, 28, 0.78, 0.85);
+    this.hud.showDiscoveryLog(
+      beacon.title,
+      beacon.lore,
+      6200,
+      'ASTRAEA-IX · GİZLİ SİNYAL ÇÖZÜLDÜ (+350)',
+    );
+    this.hud.appendCommsEntry({
+      kind: 'narration',
+      title: `✦ SİNYAL ÇÖZÜLDÜ: ${beacon.title}`,
+      text: beacon.lore,
+      actionTag: '+350 ODİSE PUANI · GİZLİ ARŞİVE İŞLENDİ',
+    });
+
+    this.clearAiWaypointAndBeacon();
+    this.hud.syncState(this.state);
+    this.hud.syncOdyssey(this.odyssey, this.state.mode);
+  }
+
+  private updateAiSignalAndWaypoint(dt: number): void {
+    if (this.aiSignalBeacon && !this.aiSignalBeacon.captured) {
+      animateAiSignalBeacon(this.aiSignalBeacon, dt, this.elapsedClock);
+      const dist = this.shipPos.distanceTo(this.aiSignalBeacon.position);
+      this.hud.updateAiWaypointHud(this.aiSignalBeacon.title, 'signal', dist);
+      if (dist <= 30) {
+        this.captureAiSignalBeacon();
+      }
+      return;
+    }
+
+    if (this.aiWaypointPos && this.aiWaypointLabel && this.aiWaypointKind) {
+      const dist = this.shipPos.distanceTo(this.aiWaypointPos);
+      this.hud.updateAiWaypointHud(this.aiWaypointLabel, this.aiWaypointKind, dist);
+      if (dist <= 95 && this.aiWaypointKind === 'planet') {
+        this.hud.showBanner(`ASTRAEA-IX ROTASINA ULAŞILDI: ${this.aiWaypointLabel}`, 2800);
+        this.aiWaypointPos = null;
+        this.aiWaypointKind = null;
+        this.aiWaypointLabel = null;
+        this.odyssey = setOdysseyAiWaypoint(this.odyssey, null);
+        this.hud.updateAiWaypointHud(null, null);
+      }
+    }
+  }
+
+  private executeAiCommsDirective(directive?: AiCommsDirective): string | undefined {
+    if (!directive) return undefined;
+
+    let branchTag = '';
+    if (directive.branch) {
+      const branchRes = applyAiBranchInfluence(this.odyssey, directive.branch, 1);
+      this.odyssey = branchRes.state;
+      if (branchRes.branchChanged) {
+        const def = getOdysseyBranchDef(this.odyssey.branch);
+        branchTag = `◆ YOL DEĞİŞTİ: ${def.badge}`;
+      }
+    }
+
+    if (directive.action === 'decode_anomaly') {
+      const title = directive.signalTitle || 'KUANTUM YANKI SİNYALİ';
+      const lore =
+        directive.signalLore ||
+        'ASTRAEA-IX tarafından çözümlenen kadim yıldız sinyali ön rotada belirdi.';
+      this.spawnAiSignalAhead(title, lore);
+      this.sound.playDiscoveryChime();
+      this.hud.showBanner(`✦ ASTRAEA-IX GİZLİ SİNYAL AÇTI: ${title}`, 3800);
+      return `✦ 3D GİZLİ SİNYAL AÇILDI: ${title}`;
+    }
+
+    if (directive.action === 'set_waypoint' && directive.targetName) {
+      const resolved = this.resolveTargetPosition(directive.targetName);
+      if (resolved) {
+        this.clearAiWaypointAndBeacon();
+        this.aiWaypointPos = resolved.position;
+        this.aiWaypointKind = resolved.kind;
+        this.aiWaypointLabel = resolved.label;
+        this.odyssey = setOdysseyAiWaypoint(this.odyssey, {
+          label: resolved.label,
+          kind: resolved.kind,
+        });
+        this.hud.syncOdyssey(this.odyssey, this.state.mode);
+        const dist = this.shipPos.distanceTo(resolved.position);
+        this.hud.updateAiWaypointHud(resolved.label, resolved.kind, dist);
+        this.sound.playBoostEngage();
+        this.hud.showBanner(`◈ ROTA KİLİTLENDİ: ${resolved.label} (${Math.round(dist)} m)`, 3400);
+        return `◈ ROTA KİLİTLENDİ: ${resolved.label}`;
+      }
+    }
+
+    if (directive.action === 'boost_overdrive') {
+      this.aiOverdriveTimer = 3.5;
+      this.state = {
+        ...this.state,
+        boost: 100,
+        boostOverheated: false,
+        hp:
+          this.state.mode === 'combat' && this.state.hp < this.state.maxHp
+            ? Math.min(this.state.maxHp, this.state.hp + 1)
+            : this.state.hp,
+      };
+      this.sound.playBoostEngage();
+      this.hud.syncState(this.state);
+      this.hud.syncOdyssey(this.odyssey, this.state.mode);
+      this.hud.showBanner('⚡ ASTRAEA-IX AŞIRI YÜKLEME AKTİF · İTKİ %100', 3200);
+      return this.state.mode === 'combat'
+        ? '⚡ AŞIRI YÜKLEME: İTKİ %100 · +1 KALKAN'
+        : '⚡ AŞIRI YÜKLEME: İTKİ %100 · 3.5 SN HİPER-İTİŞ';
+    }
+
+    if (directive.action === 'shift_branch' && directive.branch) {
+      const shiftRes = applyAiBranchInfluence(this.odyssey, directive.branch, 2);
+      this.odyssey = shiftRes.state;
+      const def = getOdysseyBranchDef(this.odyssey.branch);
+      this.hud.syncOdyssey(this.odyssey, this.state.mode);
+      this.hud.showBanner(`◆ ODİSE YÖNELİMİ: ${def.badge} (${def.title})`, 3400);
+      return `◆ ODİSE YOLU GÜNCELLENDİ: ${def.badge}`;
+    }
+
+    if (branchTag) {
+      this.hud.syncOdyssey(this.odyssey, this.state.mode);
+      return branchTag;
+    }
+
+    return undefined;
+  }
+
   private async handleSendCommsMessage(message: string): Promise<void> {
     const clean = message.trim();
     if (!clean) return;
@@ -2313,6 +2589,7 @@ export class SpaceAdventureScript extends xb.Script {
     const realmCfg = getRealmConfig(this.state.realm);
     const chapterDef = getOdysseyChapterDef(this.odyssey.chapter);
     const nearest = this.getNearestPlanetInfo();
+    const availableTargets = this.getCurrentRealmTargetList();
 
     try {
       const response = await sendOdysseyComms({
@@ -2324,6 +2601,9 @@ export class SpaceAdventureScript extends xb.Script {
           chapterNumber: chapterDef.number,
           chapterTitle: chapterDef.title,
           chapterObjective: getOdysseyObjectiveText(this.odyssey, this.state.mode),
+          branch: this.odyssey.branch,
+          decodedAiSignals: this.odyssey.decodedAiSignals,
+          availableTargets,
           nearestPlanet: nearest.name,
           nearestPlanetDist: nearest.dist,
           relics: this.state.totalRelicsCollected,
@@ -2344,10 +2624,13 @@ export class SpaceAdventureScript extends xb.Script {
       if (this.commsHistory.length > 12) {
         this.commsHistory.splice(0, this.commsHistory.length - 12);
       }
+
+      const actionTag = this.executeAiCommsDirective(response.directive);
       this.hud.appendCommsEntry({
         kind: 'assistant',
         title: 'ASTRAEA-IX',
         text: response.reply,
+        actionTag,
       });
     } catch (err) {
       if (sessionId !== this.runSessionId) return;

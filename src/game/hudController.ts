@@ -10,6 +10,7 @@ import {
 } from './spaceRules';
 
 import {
+  getOdysseyBranchDef,
   getOdysseyChapterDef,
   getOdysseyObjectiveText,
   getOdysseyProgressRatio,
@@ -39,7 +40,7 @@ export interface HudCallbacks {
 export interface RadarBlip {
   dx: number;
   dz: number;
-  kind: 'relic' | 'enemy' | 'gate' | 'wonder' | 'planet';
+  kind: 'relic' | 'enemy' | 'gate' | 'wonder' | 'planet' | 'ai_signal' | 'waypoint';
   color?: string;
   radius?: number;
 }
@@ -111,8 +112,13 @@ export class HudController {
   // Odyssey chapter tracker strip
   private odysseyChapterBadgeEl!: HTMLElement;
   private odysseyChapterTitleEl!: HTMLElement;
+  private odysseyBranchEl!: HTMLElement;
   private odysseyObjectiveEl!: HTMLElement;
   private odysseyProgressFillEl!: HTMLElement;
+  private aiWaypointEl!: HTMLElement;
+  private aiWaypointLabelEl!: HTMLElement;
+  private aiWaypointDistEl!: HTMLElement;
+  private lastOdysseyState: OdysseyState | null = null;
 
   // ASTRAEA-IX Gemini Co-Pilot slide-out comms drawer
   private commsDrawerEl!: HTMLElement;
@@ -153,6 +159,7 @@ export class HudController {
   private gameoverCardEl!: HTMLElement;
   private gameoverKickerEl!: HTMLElement;
   private gameoverTitleEl!: HTMLElement;
+  private gameoverEpilogueEl!: HTMLElement;
   private gameoverStatsEl!: HTMLElement;
   private gameoverPrimaryBtn!: HTMLButtonElement;
 
@@ -266,11 +273,16 @@ export class HudController {
             <span class="hud-odyssey-badge" data-odyssey-badge="true">BÖLÜM I/V</span>
             <span class="hud-odyssey-title" data-odyssey-title="true">ORİON’DAN UYANIŞ</span>
           </div>
+          <div class="hud-odyssey-branch" data-odyssey-branch="true">ROTA BELİRLENİYOR</div>
           <p class="hud-odyssey-objective" data-odyssey-objective="true">
             Helios Eşiği’nde 1 gezegen yörüngesi keşfet ve 1 Kozmik Anıt tara
           </p>
           <div class="hud-odyssey-track">
             <div class="hud-odyssey-fill" data-odyssey-progress-fill="true"></div>
+          </div>
+          <div class="hud-ai-waypoint hidden" data-ai-waypoint="true" role="status" aria-live="polite">
+            <span class="hud-ai-waypoint-label" data-ai-waypoint-label="true">◈ ROTA KİLİDİ</span>
+            <span class="hud-ai-waypoint-dist" data-ai-waypoint-dist="true">—</span>
           </div>
         </div>
 
@@ -314,11 +326,11 @@ export class HudController {
             ASTRAEA-IX kuantum verileri yorumluyor…
           </div>
 
-          <div class="ai-quick-prompts" role="group" aria-label="Hızlı Telsiz Soruları">
-            <button type="button" class="ai-quick-btn" data-quick-prompt="Şu an bulunduğum diyardaki en yakın gezegeni ve çevreyi analiz et.">Gezegeni analiz et</button>
-            <button type="button" class="ai-quick-btn" data-quick-prompt="Sıradaki Odise hedefim için en iyi rota nedir?">Sıradaki rota?</button>
-            <button type="button" class="ai-quick-btn" data-quick-prompt="Samanyolu galaksisinin bu kolu hakkında büyüleyici bir astronomi bilgisi paylaş.">Samanyolu bilgisi</button>
-            <button type="button" class="ai-quick-btn" data-quick-prompt="Şu ana kadarki Odise ilerlememi ve kararlarımı özetle.">Odise özetim</button>
+          <div class="ai-quick-prompts" role="group" aria-label="Taktik Telsiz Komutları">
+            <button type="button" class="ai-quick-btn" data-quick-prompt="Yakınımdaki gizli bir kuantum sinyalini tara ve 3D uzayda koordinatını aç.">Gizli sinyal aç</button>
+            <button type="button" class="ai-quick-btn" data-quick-prompt="Sıradaki Odise hedefim için bu diyardaki en iyi gezegene veya portala rota kilitle.">Rota kilitle</button>
+            <button type="button" class="ai-quick-btn" data-quick-prompt="İyon motorlarına acil güç aktar ve hiper-itkiyi tam doldur.">Sistemi güçlendir</button>
+            <button type="button" class="ai-quick-btn" data-quick-prompt="Samanyolu’nun bu kolundaki astronomi gizemini ve Odise yolumuzu yorumla.">Astronomi &amp; Yol</button>
           </div>
 
           <form class="ai-comms-form" data-comms-form="true">
@@ -420,6 +432,7 @@ export class HudController {
             <span class="modal-kicker" data-gameover-kicker="true">GÖREV SONU</span>
             <h2 class="modal-title" data-gameover-title="true">GÖREV TAMAMLANDI</h2>
           </div>
+          <p class="modal-epilogue hidden" data-gameover-epilogue="true"></p>
           <div class="modal-stats" data-gameover-stats="true"></div>
           <div class="modal-actions">
             <button type="button" class="btn-primary" data-start="true" data-gameover-primary="true">TEKRAR OYNA</button>
@@ -466,8 +479,12 @@ export class HudController {
 
     this.odysseyChapterBadgeEl = this.root.querySelector('[data-odyssey-badge]')!;
     this.odysseyChapterTitleEl = this.root.querySelector('[data-odyssey-title]')!;
+    this.odysseyBranchEl = this.root.querySelector('[data-odyssey-branch]')!;
     this.odysseyObjectiveEl = this.root.querySelector('[data-odyssey-objective]')!;
     this.odysseyProgressFillEl = this.root.querySelector('[data-odyssey-progress-fill]')!;
+    this.aiWaypointEl = this.root.querySelector('[data-ai-waypoint]')!;
+    this.aiWaypointLabelEl = this.root.querySelector('[data-ai-waypoint-label]')!;
+    this.aiWaypointDistEl = this.root.querySelector('[data-ai-waypoint-dist]')!;
 
     this.commsDrawerEl = this.root.querySelector('[data-comms-drawer]')!;
     this.commsStatusTextEl = this.root.querySelector('[data-comms-status]')!;
@@ -499,6 +516,7 @@ export class HudController {
     this.gameoverCardEl = this.root.querySelector('[data-gameover-card]')!;
     this.gameoverKickerEl = this.root.querySelector('[data-gameover-kicker]')!;
     this.gameoverTitleEl = this.root.querySelector('[data-gameover-title]')!;
+    this.gameoverEpilogueEl = this.root.querySelector('[data-gameover-epilogue]')!;
     this.gameoverStatsEl = this.root.querySelector('[data-gameover-stats]')!;
     this.gameoverPrimaryBtn = this.root.querySelector('[data-gameover-primary]')!;
 
@@ -828,6 +846,7 @@ export class HudController {
     title?: string;
     text: string;
     scienceNote?: string;
+    actionTag?: string;
   }): void {
     const item = document.createElement('div');
     item.className = `ai-msg ai-msg-${entry.kind}`;
@@ -843,6 +862,13 @@ export class HudController {
     body.className = 'ai-msg-body';
     body.textContent = entry.text;
     item.appendChild(body);
+
+    if (entry.actionTag) {
+      const tag = document.createElement('div');
+      tag.className = 'ai-msg-action';
+      tag.textContent = entry.actionTag;
+      item.appendChild(tag);
+    }
 
     if (entry.scienceNote) {
       const note = document.createElement('p');
@@ -860,23 +886,53 @@ export class HudController {
   }
 
   syncOdyssey(odyssey: OdysseyState, mode: GameMode): void {
+    this.lastOdysseyState = odyssey;
     const def = getOdysseyChapterDef(odyssey.chapter);
+    const branchDef = getOdysseyBranchDef(odyssey.branch);
     const objective = getOdysseyObjectiveText(odyssey, mode);
     const ratio = getOdysseyProgressRatio(odyssey, mode);
 
     document.body.dataset.chapter = String(odyssey.chapter);
     document.body.dataset.odysseyDone = odyssey.odysseyCompleted ? 'true' : 'false';
+    document.body.dataset.odysseyBranch = odyssey.branch;
+    document.body.dataset.aiSignals = String(odyssey.decodedAiSignals);
     document.body.dataset.planetsVisited = String(odyssey.visitedPlanetTotal);
 
     this.odysseyChapterBadgeEl.textContent = odyssey.odysseyCompleted
       ? 'ODİSE TAMAMLANDI'
       : `BÖLÜM ${def.roman}/V`;
     this.odysseyChapterTitleEl.textContent = def.title;
+    this.odysseyBranchEl.textContent =
+      odyssey.decodedAiSignals > 0
+        ? `${branchDef.badge} · ${odyssey.decodedAiSignals} AI SİNYAL`
+        : branchDef.badge;
+    this.odysseyBranchEl.style.color = branchDef.colorCss;
     this.odysseyObjectiveEl.textContent = objective;
     this.odysseyProgressFillEl.style.transform = `scaleX(${ratio.toFixed(3)})`;
     this.commsChapterSummaryEl.textContent = odyssey.odysseyCompleted
-      ? `ODİSE TAMAMLANDI · ${odyssey.visitedPlanetTotal} GEZEGEN YÖRÜNGESİ`
-      : `BÖLÜM ${def.roman}/V · ${def.title} (${odyssey.visitedPlanetTotal} yörünge)`;
+      ? `${branchDef.finaleTitle} · ${odyssey.visitedPlanetTotal} YÖRÜNGE`
+      : `BÖLÜM ${def.roman}/V · ${branchDef.badge} (${odyssey.visitedPlanetTotal} yörünge)`;
+  }
+
+  updateAiWaypointHud(
+    label: string | null,
+    kind: 'planet' | 'portal' | 'signal' | null,
+    distanceMeters?: number,
+  ): void {
+    if (!label || !kind) {
+      this.aiWaypointEl.classList.add('hidden');
+      document.body.dataset.aiWaypoint = '';
+      return;
+    }
+    const prefix = kind === 'signal' ? '✦ SİNYAL:' : '◈ ROTA:';
+    this.aiWaypointEl.classList.remove('hidden');
+    this.aiWaypointEl.classList.toggle('is-signal', kind === 'signal');
+    this.aiWaypointLabelEl.textContent = `${prefix} ${label}`;
+    this.aiWaypointDistEl.textContent =
+      distanceMeters !== undefined && Number.isFinite(distanceMeters)
+        ? `${Math.max(0, Math.round(distanceMeters))} m`
+        : 'KİLİTLİ';
+    document.body.dataset.aiWaypoint = label;
   }
 
   showOdysseyChoiceModal(choice: OdysseyChoicePrompt): void {
@@ -1144,14 +1200,20 @@ export class HudController {
     if (!snap) return;
     const isVictory = snap.outcome === 'victory';
 
+    const branchDef = getOdysseyBranchDef(this.lastOdysseyState?.branch ?? 'undecided');
     this.gameoverCardEl.classList.toggle('victory', isVictory);
     this.gameoverCardEl.classList.toggle('defeat', !isVictory);
     this.gameoverKickerEl.textContent = isVictory
-      ? snap.mode === 'explore'
-        ? 'KOZMİK KEŞİF TAMAMLANDI'
-        : 'KOZMİK ODİSE TAMAMLANDI'
+      ? branchDef.finaleTitle
       : `${snap.realmsVisited}/${TOTAL_REALMS} DİYAR KEŞFEDİLDİ · GÖVDE KAYBI`;
     this.gameoverTitleEl.textContent = isVictory ? 'ZAFER' : 'GÖREV BAŞARISIZ';
+    if (isVictory) {
+      this.gameoverEpilogueEl.textContent = branchDef.finaleEpilogue;
+      this.gameoverEpilogueEl.classList.remove('hidden');
+    } else {
+      this.gameoverEpilogueEl.textContent = '';
+      this.gameoverEpilogueEl.classList.add('hidden');
+    }
     this.gameoverPrimaryBtn.textContent = isVictory ? 'TEKRAR OYNA' : 'TEKRAR DENE';
 
     if (snap.mode === 'explore') {
@@ -1289,6 +1351,26 @@ export class HudController {
         ctx.lineTo(px - 3.5, py);
         ctx.closePath();
         ctx.fill();
+      } else if (blip.kind === 'ai_signal') {
+        ctx.strokeStyle = blip.color ?? '#38f2d4';
+        ctx.fillStyle = '#aef6ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (blip.kind === 'waypoint') {
+        ctx.strokeStyle = blip.color ?? '#f5a623';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px, py - 6.5);
+        ctx.lineTo(px + 6.5, py);
+        ctx.lineTo(px, py + 6.5);
+        ctx.lineTo(px - 6.5, py);
+        ctx.closePath();
+        ctx.stroke();
       } else {
         ctx.fillStyle = '#ff4d6d';
         ctx.beginPath();

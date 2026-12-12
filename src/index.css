@@ -958,55 +958,71 @@ canvas {
 @media (max-width: 640px) {
   .hud-top-left {
     top: 10px;
-    left: 10px;
-    min-width: 156px;
-    padding: 7px 10px;
-    gap: 5px;
+    left: 8px;
+    min-width: 0;
+    width: 148px;
+    padding: 6px 9px;
+    gap: 4px;
+  }
+
+  .hud-top-left [data-scanner-key],
+  .hud-top-left [data-boost-key] {
+    display: none;
   }
 
   .hud-row-label {
-    font-size: 0.58rem;
-    gap: 8px;
+    font-size: 0.56rem;
+    gap: 6px;
   }
 
   .scanner-status-pill {
-    font-size: 0.74rem;
-    gap: 6px;
+    font-size: 0.68rem;
+    gap: 5px;
   }
 
   .hud-top-right {
     top: 10px;
-    right: 10px;
-    gap: 5px;
+    right: 8px;
+    gap: 4px;
   }
 
   .hud-icon-btn {
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
   }
 
   .hud-icon-btn svg {
-    width: 17px;
-    height: 17px;
+    width: 15px;
+    height: 15px;
+  }
+
+  .hud-ai-btn {
+    min-width: 44px;
+    padding: 0 7px;
+    gap: 3px;
+  }
+
+  .hud-ai-tag {
+    font-size: 0.62rem;
   }
 
   .hud-top-center {
-    top: 96px;
-    gap: 12px;
-    padding: 7px 12px;
+    top: 82px;
+    gap: 10px;
+    padding: 6px 11px;
   }
 
   .hud-kicker {
-    font-size: 0.58rem;
-    letter-spacing: 0.1em;
+    font-size: 0.56rem;
+    letter-spacing: 0.08em;
   }
 
   .hud-hero-num {
-    font-size: 1.15rem;
+    font-size: 1.1rem;
   }
 
   .hud-banner {
-    top: 156px;
+    top: 214px;
     font-size: 0.72rem;
     padding: 6px 12px;
     white-space: normal;
@@ -1020,13 +1036,13 @@ canvas {
   }
 
   .playing-hud.touch-active .hud-radar-wrap {
-    top: 162px;
+    top: 216px;
     left: 10px;
   }
 
   .playing-hud.touch-active .hud-radar-canvas {
-    width: 72px;
-    height: 72px;
+    width: 70px;
+    height: 70px;
   }
 
   .playing-hud.touch-active .hud-radar-caption {
@@ -1271,6 +1287,80 @@ canvas {
   transform: scaleX(0);
   background: linear-gradient(90deg, var(--amber-accent) 0%, var(--cyan-accent) 100%);
   transition: transform 0.35s ease;
+}
+
+.hud-odyssey-branch {
+  margin-top: 3px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--cyan-accent);
+  text-transform: uppercase;
+}
+
+.hud-ai-waypoint {
+  margin-top: 8px;
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(245, 166, 35, 0.12);
+  border: 1px solid rgba(245, 166, 35, 0.42);
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffd98a;
+}
+
+.hud-ai-waypoint.is-signal {
+  background: rgba(56, 242, 212, 0.13);
+  border-color: rgba(56, 242, 212, 0.55);
+  color: #a9fff2;
+}
+
+.hud-ai-waypoint.hidden {
+  display: none;
+}
+
+.hud-ai-waypoint-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-ai-waypoint-dist {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-msg-action {
+  margin-top: 7px;
+  padding: 4px 8px;
+  background: rgba(56, 242, 212, 0.12);
+  border-left: 2px solid #38f2d4;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: #9ffef0;
+}
+
+.modal-epilogue {
+  margin: 0;
+  padding: 10px 14px;
+  background: rgba(56, 217, 245, 0.08);
+  border-left: 3px solid var(--cyan-accent);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--starlight);
+  text-align: left;
+}
+
+.modal-epilogue.hidden {
+  display: none;
 }
 
 .discovery-toast.is-gemini {
@@ -1663,15 +1753,31 @@ canvas {
 
 @media (max-width: 640px) {
   .hud-odyssey-strip {
+    display: block;
+    top: 136px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(326px, calc(100vw - 20px));
+    padding: 6px 10px;
+  }
+
+  .hud-odyssey-objective,
+  .hud-odyssey-track {
     display: none;
   }
 
+  .hud-ai-waypoint {
+    margin-top: 5px;
+    padding: 4px 7px;
+    font-size: 0.62rem;
+  }
+
   .ai-comms-drawer {
-    top: 56px;
+    top: 52px;
     right: 8px;
     left: 8px;
     width: auto;
-    max-height: calc(100vh - 72px);
+    max-height: calc(100vh - 68px);
   }
 
   .choice-options-grid {
@@ -1679,7 +1785,9 @@ canvas {
   }
 }
 
-.playing-hud.touch-active .hud-odyssey-strip {
-  display: none;
+@media (max-height: 500px) {
+  .playing-hud.touch-active .hud-odyssey-strip {
+    display: none;
+  }
 }
 

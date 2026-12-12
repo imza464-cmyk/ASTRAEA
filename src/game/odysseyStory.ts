@@ -4,6 +4,25 @@ export type OdysseyChapterNumber = 1 | 2 | 3 | 4 | 5;
 
 export type OdysseyChoiceId = 'science' | 'velocity' | 'harmony' | 'archive';
 
+export type OdysseyBranchId = 'undecided' | 'explorer' | 'vanguard' | 'archivist';
+
+export type OdysseyBranchAffinity = 'explorer' | 'vanguard' | 'archivist';
+
+export interface OdysseyBranchDef {
+  readonly id: OdysseyBranchId;
+  readonly badge: string;
+  readonly title: string;
+  readonly colorCss: string;
+  readonly finaleTitle: string;
+  readonly finaleEpilogue: string;
+  readonly chapterFlavor: Readonly<Partial<Record<OdysseyChapterNumber, string>>>;
+}
+
+export interface AiWaypointTarget {
+  readonly label: string;
+  readonly kind: 'planet' | 'portal' | 'signal';
+}
+
 export interface OdysseyChoiceOption {
   readonly id: OdysseyChoiceId;
   readonly keyHint: '1' | '2';
@@ -11,6 +30,7 @@ export interface OdysseyChoiceOption {
   readonly tagline: string;
   readonly effectLabel: string;
   readonly narrativeSummary: string;
+  readonly branchAffinity: OdysseyBranchAffinity;
   readonly scannerRangeBonus: number;
   readonly speedBonus: number;
   readonly bonusScore: number;
@@ -49,6 +69,10 @@ export interface OdysseyState {
   readonly choicesTaken: readonly OdysseyChoiceId[];
   readonly choiceSummaries: readonly string[];
   readonly pendingChoice: OdysseyChoicePrompt | null;
+  readonly branch: OdysseyBranchId;
+  readonly branchPoints: Readonly<Record<OdysseyBranchAffinity, number>>;
+  readonly decodedAiSignals: number;
+  readonly activeAiWaypoint: AiWaypointTarget | null;
   readonly scannerRangeMult: number;
   readonly speedMult: number;
   readonly bonusScoreAwarded: number;
@@ -68,6 +92,61 @@ export interface OdysseyTransitionResult {
   readonly unlockedChoice: OdysseyChoicePrompt | null;
   readonly odysseyCompletedNow: boolean;
 }
+
+export const ODYSSEY_BRANCHES: Readonly<Record<OdysseyBranchId, OdysseyBranchDef>> = {
+  undecided: {
+    id: 'undecided',
+    badge: 'ROTA BELİRLENİYOR',
+    title: 'Özgür Kaptan Rotası',
+    colorCss: '#38d9f5',
+    finaleTitle: 'SAMANYOLU YOLCUSU',
+    finaleEpilogue:
+      'ASTRAEA-IX dört galaktik kolu aşarak merkeze ulaştı; senin seçimlerin yeni nesil yıldız kaptanlarına ilk haritayı bıraktı.',
+    chapterFlavor: {},
+  },
+  explorer: {
+    id: 'explorer',
+    badge: 'KAŞİF YOLU',
+    title: 'Yıldız Haritacısı Doktrini',
+    colorCss: '#38d9f5',
+    finaleTitle: 'YILDIZ HARİTACISI FİNALİ',
+    finaleEpilogue:
+      'Kadim sinyalin bir silah değil, Samanyolu’nun dört kolunu birbirine bağlayan bir astrofizik haritası olduğu ortaya çıktı. ASTRAEA-IX tüm galaksiyi canlı olarak haritalandırdı.',
+    chapterFlavor: {
+      2: 'Kaşif Rotası: Perseus Kolu’nun kristal spektrumunu çözmek için 2 Kalıntı topla ve Kristal Nebula’ya atla',
+      4: 'Kaşif Rotası: Kızıl Demirhane’nin nötron radyasyonunu kaydet — 1 yörüngeye gir ve 6 Kalıntı’ya ulaş',
+      5: 'Kaşif Rotası: 10 Kalıntı ile Galaktik Çekirdek’teki büyük yıldız haritasını mühürle',
+    },
+  },
+  vanguard: {
+    id: 'vanguard',
+    badge: 'ÖNCÜ YOLU',
+    title: 'Karanlık Madde Öncüsü',
+    colorCss: '#f5a623',
+    finaleTitle: 'KARANLIK MADDE ÖNCÜSÜ FİNALİ',
+    finaleEpilogue:
+      'Hiper-itki çekirdeği Yükseliş Kapısı’nda kritik eşiği aştı. ASTRAEA-IX Samanyolu sınırlarını geride bırakıp Andromeda’ya uzanan ilk sıçrama koridorunu açtı.',
+    chapterFlavor: {
+      2: 'Öncü Rotası: Hiper-itkiyi besleyecek 2 Kalıntı’yı kap ve Kristal Nebula portalından hızla fırlat',
+      4: 'Öncü Rotası: Kızıl Demirhane’nin lav fırtınalarını yar — 1 yörüngeyi geç ve 6 Kalıntı’ya ulaş',
+      5: 'Öncü Rotası: 10 Kalıntı ile Yükseliş Çekirdeği’ni ateşle ve galaksi ötesi koridoru aç',
+    },
+  },
+  archivist: {
+    id: 'archivist',
+    badge: 'ARŞİV YOLU',
+    title: 'Samanyolu Koruyucusu',
+    colorCss: '#c58cff',
+    finaleTitle: 'SAMANYOLU KORUYUCUSU FİNALİ',
+    finaleEpilogue:
+      'Dört koldan toplanan kristal bellekler Kadim Çekirdek’te tek bir koroya dönüştü. ASTRAEA-IX artık Samanyolu’nun tüm unutulmuş uygarlıklarının yaşayan hafızası.',
+    chapterFlavor: {
+      2: 'Arşiv Rotası: Kadim yankıyı korumak için 2 Kalıntı’yı topla ve Kristal Nebula’nın korosuna katıl',
+      4: 'Arşiv Rotası: Kızıl Demirhane’deki sönmüş yıldız kayıtlarını kurtar — 1 yörüngeye gir ve 6 Kalıntı’ya ulaş',
+      5: 'Arşiv Rotası: 10 Kalıntı ile Yükseliş Çekirdeği’nde Samanyolu’nun kadim hafızasını uyandır',
+    },
+  },
+};
 
 export const ODYSSEY_CHAPTERS: readonly OdysseyChapterDef[] = [
   {
@@ -147,9 +226,10 @@ export const ODYSSEY_CHOICE_PROMPTS: Readonly<
         id: 'science',
         keyHint: '1',
         title: 'BİLİM PROTOKOLÜ',
-        tagline: 'Derin uzay rezonans antenlerini genişletir.',
-        effectLabel: '+25% Kozmik Tarayıcı Menzili · +400 Puan',
-        narrativeSummary: 'Bölüm I: Bilim Protokolü seçildi (Genişletilmiş Derin Uzay Tarayıcısı)',
+        tagline: 'Derin uzay rezonans antenlerini genişletir ve Kaşif Yolunu açar.',
+        effectLabel: 'Kaşif Yolu · +25% Tarayıcı · +400 Puan',
+        narrativeSummary: 'Bölüm I: Bilim Protokolü seçildi (Kaşif Yolu · Genişletilmiş Tarayıcı)',
+        branchAffinity: 'explorer',
         scannerRangeBonus: 0.25,
         speedBonus: 0,
         bonusScore: 400,
@@ -158,9 +238,10 @@ export const ODYSSEY_CHOICE_PROMPTS: Readonly<
         id: 'velocity',
         keyHint: '2',
         title: 'YILDIZ İTKİSİ PROTOKOLÜ',
-        tagline: 'İyon motorlarına kuantum yakıt enjekte eder.',
-        effectLabel: '+18% Seyir & Hiper-İtki Hızı · +400 Puan',
-        narrativeSummary: 'Bölüm I: Yıldız İtkisi Protokolü seçildi (Yüksek Hızlı İyon Sürüşü)',
+        tagline: 'İyon motorlarına kuantum yakıt enjekte eder ve Öncü Yolunu açar.',
+        effectLabel: 'Öncü Yolu · +18% Hız · +400 Puan',
+        narrativeSummary: 'Bölüm I: Yıldız İtkisi Protokolü seçildi (Öncü Yolu · Hızlı İyon Sürüşü)',
+        branchAffinity: 'vanguard',
         scannerRangeBonus: 0,
         speedBonus: 0.18,
         bonusScore: 400,
@@ -180,8 +261,9 @@ export const ODYSSEY_CHOICE_PROMPTS: Readonly<
         keyHint: '1',
         title: 'HARMONİK YANKI',
         tagline: 'Motor ve sensör sistemlerini ortak bir frekansta dengeler.',
-        effectLabel: '+12% Hız · +15% Tarayıcı · +600 Puan',
+        effectLabel: 'Kaşif Dengesi · +12% Hız · +15% Tarayıcı · +600 Puan',
         narrativeSummary: 'Bölüm III: Harmonik Yankı seçildi (Dengeli Motor ve Sensör Rezonansı)',
+        branchAffinity: 'explorer',
         scannerRangeBonus: 0.15,
         speedBonus: 0.12,
         bonusScore: 600,
@@ -190,9 +272,10 @@ export const ODYSSEY_CHOICE_PROMPTS: Readonly<
         id: 'archive',
         keyHint: '2',
         title: 'DERİN UZAY ARŞİVİ',
-        tagline: 'Kristal belleği tümüyle ASTRAEA-IX kozmik kaydına işler.',
-        effectLabel: '+1200 Odise Puanı · Arşiv Onuru',
-        narrativeSummary: 'Bölüm III: Derin Uzay Arşivi seçildi (Kadim Kristal Bellek Kaydedildi)',
+        tagline: 'Kristal belleği tümüyle ASTRAEA-IX kozmik kaydına işler ve Arşiv Yolunu açar.',
+        effectLabel: 'Arşiv Yolu · +1200 Odise Puanı · Koruyucu Finali',
+        narrativeSummary: 'Bölüm III: Derin Uzay Arşivi seçildi (Arşiv Yolu · Kadim Kristal Bellek)',
+        branchAffinity: 'archivist',
         scannerRangeBonus: 0,
         speedBonus: 0,
         bonusScore: 1200,
@@ -220,10 +303,46 @@ export function createInitialOdysseyState(): OdysseyState {
     choicesTaken: [],
     choiceSummaries: [],
     pendingChoice: null,
+    branch: 'undecided',
+    branchPoints: {
+      explorer: 0,
+      vanguard: 0,
+      archivist: 0,
+    },
+    decodedAiSignals: 0,
+    activeAiWaypoint: null,
     scannerRangeMult: 1,
     speedMult: 1,
     bonusScoreAwarded: 0,
   };
+}
+
+export function getOdysseyBranchDef(branch: OdysseyBranchId): OdysseyBranchDef {
+  return ODYSSEY_BRANCHES[branch];
+}
+
+export function resolveDominantBranch(
+  points: Readonly<Record<OdysseyBranchAffinity, number>>,
+  currentBranch: OdysseyBranchId,
+): OdysseyBranchId {
+  const entries: readonly [OdysseyBranchAffinity, number][] = [
+    ['explorer', points.explorer],
+    ['vanguard', points.vanguard],
+    ['archivist', points.archivist],
+  ];
+  let bestId: OdysseyBranchAffinity = 'explorer';
+  let bestVal = 0;
+  for (const [id, val] of entries) {
+    if (val > bestVal) {
+      bestVal = val;
+      bestId = id;
+    }
+  }
+  if (bestVal <= 0) return 'undecided';
+  if (currentBranch !== 'undecided' && points[currentBranch] === bestVal) {
+    return currentBranch;
+  }
+  return bestId;
 }
 
 export function getOdysseyChapterDef(chapter: OdysseyChapterNumber): OdysseyChapterDef {
@@ -232,8 +351,12 @@ export function getOdysseyChapterDef(chapter: OdysseyChapterNumber): OdysseyChap
 
 export function getOdysseyObjectiveText(state: OdysseyState, mode: GameMode): string {
   if (state.odysseyCompleted) {
-    return 'Samanyolu Odisesi Tamamlandı · Özgür Keşif';
+    const branchDef = getOdysseyBranchDef(state.branch);
+    return `${branchDef.finaleTitle} · Özgür Keşif`;
   }
+  const branchDef = getOdysseyBranchDef(state.branch);
+  const flavor = branchDef.chapterFlavor[state.chapter];
+  if (flavor) return flavor;
   const def = getOdysseyChapterDef(state.chapter);
   return mode === 'explore' ? def.exploreObjective : def.combatObjective;
 }
@@ -447,11 +570,19 @@ export function applyOdysseyChoice(
     return { state, chosen: null };
   }
 
+  const nextBranchPoints: Record<OdysseyBranchAffinity, number> = {
+    ...state.branchPoints,
+    [option.branchAffinity]: state.branchPoints[option.branchAffinity] + 2,
+  };
+  const nextBranch = resolveDominantBranch(nextBranchPoints, state.branch);
+
   const nextState: OdysseyState = {
     ...state,
     pendingChoice: null,
     choicesTaken: [...state.choicesTaken, option.id],
     choiceSummaries: [...state.choiceSummaries, option.narrativeSummary],
+    branch: nextBranch,
+    branchPoints: nextBranchPoints,
     scannerRangeMult: Number((state.scannerRangeMult + option.scannerRangeBonus).toFixed(3)),
     speedMult: Number((state.speedMult + option.speedBonus).toFixed(3)),
     bonusScoreAwarded: state.bonusScoreAwarded + option.bonusScore,
@@ -459,3 +590,43 @@ export function applyOdysseyChoice(
 
   return { state: nextState, chosen: option };
 }
+
+export function applyAiBranchInfluence(
+  state: OdysseyState,
+  affinity: OdysseyBranchAffinity,
+  weight = 1,
+): { readonly state: OdysseyState; readonly branchChanged: boolean } {
+  const nextPoints: Record<OdysseyBranchAffinity, number> = {
+    ...state.branchPoints,
+    [affinity]: state.branchPoints[affinity] + Math.max(1, weight),
+  };
+  const nextBranch = resolveDominantBranch(nextPoints, state.branch);
+  return {
+    state: {
+      ...state,
+      branch: nextBranch,
+      branchPoints: nextPoints,
+    },
+    branchChanged: nextBranch !== state.branch,
+  };
+}
+
+export function setOdysseyAiWaypoint(
+  state: OdysseyState,
+  waypoint: AiWaypointTarget | null,
+): OdysseyState {
+  return {
+    ...state,
+    activeAiWaypoint: waypoint,
+  };
+}
+
+export function recordAiSignalDecoded(state: OdysseyState): OdysseyState {
+  return {
+    ...state,
+    decodedAiSignals: state.decodedAiSignals + 1,
+    activeAiWaypoint:
+      state.activeAiWaypoint?.kind === 'signal' ? null : state.activeAiWaypoint,
+  };
+}
+

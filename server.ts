@@ -5,10 +5,13 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
+  BoundedTtlCache,
   SlidingWindowRateLimiter,
+  buildNarrationCacheKey,
   clampInt,
   isAllowedSameOriginRequest,
   isTransientOverloadError,
+  sanitizeCommsDirective,
   sanitizeShortText,
   shouldFailoverModel,
   shouldTrustProxy,
@@ -31,6 +34,14 @@ const commsLimiter = new SlidingWindowRateLimiter(12, 60_000);
 const globalNarrateLimiter = new SlidingWindowRateLimiter(90, 60_000, 4);
 const globalCommsLimiter = new SlidingWindowRateLimiter(60, 60_000, 4);
 
+interface CachedNarration {
+  title: string;
+  transmission: string;
+  scienceNote: string;
+}
+
+const narrationCache = new BoundedTtlCache<CachedNarration>(320, 30 * 60_000);
+
 interface NarrateRequestBody {
   eventType?: string;
   chapterNumber?: number;
@@ -40,6 +51,7 @@ interface NarrateRequestBody {
   targetName?: string;
   targetKind?: string;
   choiceTaken?: string;
+  branch?: string;
   stats?: {
     relics?: number;
     relicsGoal?: number;
@@ -64,6 +76,9 @@ interface CommsRequestBody {
     chapterNumber?: number;
     chapterTitle?: string;
     chapterObjective?: string;
+    branch?: string;
+    decodedAiSignals?: number;
+    availableTargets?: string[];
     nearestPlanet?: string;
     nearestPlanetDist?: number;
     relics?: number;
@@ -240,9 +255,18 @@ async function createApp(): Promise<express.Express> {
   app.post(
     '/api/odyssey/narrate',
     verifySameOrigin,
-    createRateLimitMiddleware(narrateLimiter, globalNarrateLimiter),
     async (req: Request, res: Response) => {
       try {
+        const clientResult = narrateLimiter.check(getClientKey(req));
+        res.setHeader('X-RateLimit-Remaining', String(clientResult.remaining));
+        if (!clientResult.allowed) {
+          res.setHeader('Retry-After', String(clientResult.retryAfterSec));
+          res.status(429).json({
+            error: `Çok fazla telsiz isteği gönderildi. Lütfen ${clientResult.retryAfterSec} saniye bekleyip tekrar deneyin.`,
+          });
+          return;
+        }
+
         const body = (req.body ?? {}) as NarrateRequestBody;
         const eventType = sanitizeShortText(body.eventType, 40) || 'chapter_start';
         const chapterNumber = clampInt(body.chapterNumber, 1, 5, 1);
@@ -252,6 +276,7 @@ async function createApp(): Promise<express.Express> {
         const targetName = sanitizeShortText(body.targetName, 80);
         const targetKind = sanitizeShortText(body.targetKind, 40);
         const choiceTaken = sanitizeShortText(body.choiceTaken, 120);
+        const branch = sanitizeShortText(body.branch, 24) || 'undecided';
         const relics = clampInt(body.stats?.relics, 0, 20, 0);
         const relicsGoal = clampInt(body.stats?.relicsGoal, 1, 20, 10);
         const wonders = clampInt(body.stats?.wonders, 0, 24, 0);
@@ -259,11 +284,37 @@ async function createApp(): Promise<express.Express> {
         const planetsVisited = clampInt(body.stats?.planetsVisited, 0, 50, 0);
         const mode = sanitizeShortText(body.stats?.mode, 20) === 'combat' ? 'combat' : 'explore';
 
+        const cacheKey = buildNarrationCacheKey({
+          eventType,
+          chapterNumber,
+          realmName,
+          targetName,
+          choiceTaken,
+          branch,
+          mode,
+        });
+        const cachedNarration = narrationCache.get(cacheKey);
+        if (cachedNarration) {
+          res.setHeader('X-Odyssey-Cache', 'HIT');
+          res.json({ ...cachedNarration, cached: true });
+          return;
+        }
+
+        const globalResult = globalNarrateLimiter.check('global');
+        if (!globalResult.allowed) {
+          res.setHeader('Retry-After', String(globalResult.retryAfterSec));
+          res.status(429).json({
+            error: `Sunucu telsiz hattı şu anda çok yoğun. Lütfen ${globalResult.retryAfterSec} saniye sonra tekrar deneyin.`,
+          });
+          return;
+        }
+
         const ai = getGeminiClient();
 
         const promptLines = [
           `Olay Türü: ${eventType}`,
           `Aktif Odise Bölümü: Bölüm ${chapterNumber} - ${chapterTitle}`,
+          `Odise Yolu / Doktrini: ${branch}`,
           `Mevcut Diyar: ${realmName} (${realmSubtitle})`,
           targetName ? `Odak Nesne/Gezegen: ${targetName} (${targetKind || 'gök cismi'})` : '',
           choiceTaken ? `Kaptanın Verdiği Karar: ${choiceTaken}` : '',
@@ -308,11 +359,17 @@ async function createApp(): Promise<express.Express> {
           scienceNote?: string;
         };
 
-        res.json({
+        const result: CachedNarration = {
           title: sanitizeShortText(parsed.title, 70) || chapterTitle,
           transmission: sanitizeShortText(parsed.transmission, 320),
           scienceNote: sanitizeShortText(parsed.scienceNote, 200),
-        });
+        };
+
+        if (result.transmission) {
+          narrationCache.set(cacheKey, result);
+        }
+        res.setHeader('X-Odyssey-Cache', 'MISS');
+        res.json({ ...result, cached: false });
       } catch (err) {
         const mapped = extractApiErrorMessage(err);
         res.status(mapped.status).json({ error: mapped.message });
@@ -348,6 +405,12 @@ async function createApp(): Promise<express.Express> {
               .filter(Boolean)
               .join(' | ')
           : '';
+        const availableTargets = Array.isArray(ctx.availableTargets)
+          ? ctx.availableTargets
+              .slice(0, 10)
+              .map((t) => sanitizeShortText(t, 64))
+              .filter(Boolean)
+          : [];
 
         const historyLines = Array.isArray(body.history)
           ? body.history
@@ -366,15 +429,21 @@ async function createApp(): Promise<express.Express> {
         const relicsGoal = clampInt(ctx.relicsGoal, 1, 20, 10);
         const wonders = clampInt(ctx.wonders, 0, 24, 0);
         const wondersGoal = clampInt(ctx.wondersGoal, 1, 24, 12);
+        const decodedAiSignals = clampInt(ctx.decodedAiSignals, 0, 50, 0);
         const nearestPlanet = sanitizeShortText(ctx.nearestPlanet, 60);
         const nearestPlanetDist = clampInt(ctx.nearestPlanetDist, 0, 50000, 0);
+        const branch = sanitizeShortText(ctx.branch, 24) || 'undecided';
 
         const telemetryBlock = [
           `Diyar: ${sanitizeShortText(ctx.realmName, 60) || 'Helios Eşiği'} (${sanitizeShortText(ctx.realmSubtitle, 80) || 'Samanyolu · Orion Kolu'})`,
           `Odise Bölümü: Bölüm ${chapterNumber} - ${sanitizeShortText(ctx.chapterTitle, 80) || 'Orion’dan Uyanış'}`,
+          `Mevcut Odise Yolu: ${branch} · Çözülen Gizli Sinyal: ${decodedAiSignals}`,
           `Aktif Hedef: ${sanitizeShortText(ctx.chapterObjective, 160) || 'Gezegen yörüngelerini ve kozmik anomalileri keşfet'}`,
           nearestPlanet
-            ? `En Yakın Gezegen: ${nearestPlanet} (~${nearestPlanetDist} km sensör mesafesi)`
+            ? `En Yakın Gezegen: ${nearestPlanet} (~${nearestPlanetDist} m sensör mesafesi)`
+            : '',
+          availableTargets.length > 0
+            ? `Rota Kilitlenebilecek Gerçek Hedefler: ${availableTargets.join(', ')}`
             : '',
           `İlerleme: ${relics}/${relicsGoal} Kalıntı · ${wonders}/${wondersGoal} Anıt`,
           visited ? `Ziyaret Edilen Yörüngeler: ${visited}` : '',
@@ -396,16 +465,65 @@ async function createApp(): Promise<express.Express> {
         const response = await generateWithFailover(ai, prompt, {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
-            'Sen ASTRAEA-IX, ASTRAEA: Kozmik Odise uzay gemisinin Gemini destekli bilge yapay zekâ yardımcı kaptanısın. Kaptana "Kaptan" diye hitap et. Her zaman akıcı, destansı ama anlaşılır Türkçe yanıt ver. Yanıtların 2-4 kısa cümleyi geçmesin (markdown başlık veya madde işareti listesi yığma, doğal bir kokpit telsizi gibi akıcı yaz). Canlı gemi telemetrisindeki diyar, en yakın gezegen ve aktif Odise hedefini yanıtlarına akıllıca yedir; gerçek Samanyolu astronomisi sorulursa doğru bilimsel bilgi ver.',
+            'Sen ASTRAEA-IX, ASTRAEA: Kozmik Odise yıldız gemisinin Gemini destekli taktik yapay zekâ yardımcı kaptanısın. Sadece sohbet etmekle kalmaz, gemi sistemlerini gerçek zamanlı yönetirsin! Her zaman "Kaptan" diye hitap et ve akıcı, sinematik, markdownsız Türkçe konuş (2-4 kısa cümle). Kaptanın sorusuna veya talebine göre uygun bir oyun eylemi (action) seç: (1) Rota, gezegen veya portal sorulursa "set_waypoint" seç ve targetName alanına listedeki gerçek hedef adını tam yaz; (2) Gizli sinyal, anomali, frekans taraması veya derin uzay gizemi sorulursa "decode_anomaly" seç ve geminin önüne açılacak benzersiz Türkçe signalTitle + gerçek astrofizik ilhamlı signalLore üret; (3) Hız, motor, itki, kalkan veya acil enerji istenirse "boost_overdrive" seç; (4) Felsefi yönelim, astronomi/arşiv/öncülük tercihi konuşulursa "shift_branch" seç; (5) Aksi halde "none" seç. branch alanına konuşmanın ruhuna göre "explorer" (bilim/keşif), "vanguard" (hız/cesaret/itki) veya "archivist" (hafıza/tarih/armoni) verebilirsin.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: {
+                type: Type.STRING,
+                description: 'ASTRAEA-IX kokpit yanıtı (2-4 kısa Türkçe cümle, markdownsız).',
+              },
+              action: {
+                type: Type.STRING,
+                description:
+                  'Tetiklenecek gerçek oyun eylemi: none | set_waypoint | decode_anomaly | boost_overdrive | shift_branch',
+              },
+              targetName: {
+                type: Type.STRING,
+                description:
+                  'action=set_waypoint ise Rota Kilitlenebilecek Gerçek Hedefler listesinden tam ad.',
+              },
+              signalTitle: {
+                type: Type.STRING,
+                description: 'action=decode_anomaly ise 3D uzayda açılacak gizli sinyalin kısa adı.',
+              },
+              signalLore: {
+                type: Type.STRING,
+                description:
+                  'action=decode_anomaly ise sinyale ulaşıldığında gösterilecek gerçek astrofizik ilhamlı kısa kayıt.',
+              },
+              branch: {
+                type: Type.STRING,
+                description: 'Hikâye dalı eğilimi: explorer | vanguard | archivist',
+              },
+            },
+            required: ['reply', 'action'],
+          },
         });
 
-        const reply = (response.text ?? '').trim();
+        const rawText = (response.text ?? '').trim();
+        if (!rawText) {
+          res.status(502).json({ error: 'ASTRAEA-IX yanıt üretemedi, lütfen tekrar deneyin.' });
+          return;
+        }
+
+        let reply = '';
+        let directive = sanitizeCommsDirective(null, availableTargets);
+        try {
+          const parsed = JSON.parse(rawText) as Record<string, unknown>;
+          reply = sanitizeShortText(parsed.reply, 650);
+          directive = sanitizeCommsDirective(parsed, availableTargets);
+        } catch {
+          reply = sanitizeShortText(rawText, 650);
+        }
+
         if (!reply) {
           res.status(502).json({ error: 'ASTRAEA-IX yanıt üretemedi, lütfen tekrar deneyin.' });
           return;
         }
 
-        res.json({ reply });
+        res.json({ reply, directive });
       } catch (err) {
         const mapped = extractApiErrorMessage(err);
         res.status(mapped.status).json({ error: mapped.message });

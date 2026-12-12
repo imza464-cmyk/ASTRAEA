@@ -18,6 +18,7 @@ export interface OdysseyNarratePayload {
   targetName?: string;
   targetKind?: string;
   choiceTaken?: string;
+  branch?: string;
   stats: {
     relics: number;
     relicsGoal: number;
@@ -32,11 +33,29 @@ export interface OdysseyNarrationResponse {
   title: string;
   transmission: string;
   scienceNote: string;
+  cached?: boolean;
 }
 
 export interface CommsHistoryEntry {
   role: 'user' | 'assistant';
   text: string;
+}
+
+export type AiCommsDirectiveAction =
+  | 'none'
+  | 'set_waypoint'
+  | 'decode_anomaly'
+  | 'boost_overdrive'
+  | 'shift_branch';
+
+export type AiBranchAffinity = 'explorer' | 'vanguard' | 'archivist';
+
+export interface AiCommsDirective {
+  action: AiCommsDirectiveAction;
+  targetName?: string;
+  signalTitle?: string;
+  signalLore?: string;
+  branch?: AiBranchAffinity;
 }
 
 export interface OdysseyCommsPayload {
@@ -48,6 +67,9 @@ export interface OdysseyCommsPayload {
     chapterNumber: number;
     chapterTitle: string;
     chapterObjective: string;
+    branch?: string;
+    decodedAiSignals?: number;
+    availableTargets?: string[];
     nearestPlanet?: string;
     nearestPlanetDist?: number;
     relics: number;
@@ -62,6 +84,7 @@ export interface OdysseyCommsPayload {
 
 export interface OdysseyCommsResponse {
   reply: string;
+  directive?: AiCommsDirective;
 }
 
 async function fetchJsonWithTimeout<T>(

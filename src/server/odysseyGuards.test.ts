@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  BoundedTtlCache,
   SlidingWindowRateLimiter,
+  buildNarrationCacheKey,
   clampInt,
   isAllowedSameOriginRequest,
+  sanitizeCommsDirective,
   sanitizeShortText,
   shouldFailoverModel,
   shouldTrustProxy,
@@ -90,3 +93,53 @@ test('SlidingWindowRateLimiter blocks over quota, recovers after window, and str
   // After window passes, original client is allowed again
   assert.equal(limiter.check('1.2.3.4', t0 + 61_000).allowed, true);
 });
+
+test('BoundedTtlCache caches narration keys with TTL expiry and strict LRU size cap', () => {
+  const cache = new BoundedTtlCache<{ title: string }>(2, 10_000);
+  const t0 = 500_000;
+  const k1 = buildNarrationCacheKey({
+    eventType: 'chapter_start',
+    chapterNumber: 1,
+    realmName: 'Helios Eşiği',
+    targetName: '',
+    choiceTaken: '',
+    branch: 'explorer',
+    mode: 'explore',
+  });
+  cache.set(k1, { title: 'İlk Yankı' }, t0);
+  cache.set('k2', { title: 'İkinci' }, t0 + 100);
+  assert.deepEqual(cache.get(k1, t0 + 500), { title: 'İlk Yankı' });
+
+  // Inserting k3 evicts k2 (least recently used) because k1 was just touched
+  cache.set('k3', { title: 'Üçüncü' }, t0 + 600);
+  assert.equal(cache.size, 2);
+  assert.equal(cache.get('k2', t0 + 700), undefined);
+  assert.deepEqual(cache.get(k1, t0 + 700), { title: 'İlk Yankı' });
+
+  // Expired after TTL
+  assert.equal(cache.get(k1, t0 + 12_000), undefined);
+});
+
+test('sanitizeCommsDirective validates actions, matches allowed targets, and ignores unknown commands', () => {
+  const wp = sanitizeCommsDirective(
+    { action: 'set_waypoint', targetName: 'aurelia prime', branch: 'explorer' },
+    ['Aurelia Prime', 'Kristal Nebula Geçidi'],
+  );
+  assert.equal(wp.action, 'set_waypoint');
+  assert.equal(wp.targetName, 'Aurelia Prime');
+  assert.equal(wp.branch, 'explorer');
+
+  const anomaly = sanitizeCommsDirective({
+    action: 'decode_anomaly',
+    signalTitle: '  Orion\nPulsarı ',
+    signalLore: 'Kadim radyo yankısı çözüldü.',
+  });
+  assert.equal(anomaly.action, 'decode_anomaly');
+  assert.equal(anomaly.signalTitle, 'Orion Pulsarı');
+  assert.equal(anomaly.branch, 'explorer');
+
+  const bad = sanitizeCommsDirective({ action: 'delete_universe', branch: 'invalid' });
+  assert.equal(bad.action, 'none');
+  assert.equal(bad.branch, undefined);
+});
+
