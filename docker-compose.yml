@@ -1,0 +1,16 @@
+services:
+  astraea:
+    build: .
+    container_name: astraea-odyssey
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOST=0.0.0.0
+      - TRUST_PROXY=true
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://imza464-cmyk.github.io}
+    volumes:
+      - ./data:/app/data

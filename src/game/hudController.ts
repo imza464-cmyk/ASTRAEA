@@ -16,6 +16,8 @@ import {
   type GalacticProfile,
   type GameSettings,
   type GraphicsQuality,
+  type LocalBeaconItem,
+  type LocalLeaderboardItem,
   type SavedRunPayload,
 } from './saveSystem';
 import {
@@ -66,6 +68,9 @@ export interface HudCallbacks {
   onCapturePhoto?: () => void;
   onPhotoFilterChange?: (filter: 'natural' | 'cinematic' | 'golden') => void;
   onPhotoZoom?: (delta: number) => void;
+  onOpenNetwork?: () => void;
+  onSubmitLeaderboard?: () => void;
+  onPostBeacon?: (message: string) => void;
 }
 
 export interface RadarBlip {
@@ -105,6 +110,7 @@ const ICON_CODEX = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const ICON_FULLSCREEN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>`;
 const ICON_HANGAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L4 7v10l8 5 8-5V7l-8-5z"/><path d="M12 22V12"/><path d="M20 7l-8 5-8-5"/></svg>`;
 const ICON_CAMERA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
+const ICON_GLOBE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
 
 export class HudController {
   private readonly root: HTMLElement;
@@ -220,7 +226,15 @@ export class HudController {
   private settingsOpen = false;
   private codexOpen = false;
   private hangarOpen = false;
+  private networkOpen = false;
   private photoModeOpen = false;
+  private networkModalEl!: HTMLElement;
+  private networkSourceEl!: HTMLElement;
+  private networkListEl!: HTMLElement;
+  private beaconListEl!: HTMLElement;
+  private networkLbPaneEl!: HTMLElement;
+  private networkBcnPaneEl!: HTMLElement;
+  private beaconInputEl!: HTMLInputElement;
   private gameoverModalEl!: HTMLElement;
   private gameoverCardEl!: HTMLElement;
   private gameoverKickerEl!: HTMLElement;
@@ -285,6 +299,7 @@ export class HudController {
 
           <div class="title-utility-row">
             <button type="button" class="btn-utility" data-title-hangar="true">${ICON_HANGAR}<span>HANGAR</span></button>
+            <button type="button" class="btn-utility" data-title-network="true">${ICON_GLOBE}<span>AĞ &amp; SKOR</span></button>
             <button type="button" class="btn-utility" data-title-codex="true">${ICON_CODEX}<span>KODEKS</span></button>
             <button type="button" class="btn-utility" data-title-settings="true">${ICON_SETTINGS}<span>AYARLAR</span></button>
             <button type="button" class="btn-utility" data-title-fullscreen="true">${ICON_FULLSCREEN}<span>TAM EKRAN</span></button>
@@ -396,6 +411,7 @@ export class HudController {
           <button type="button" class="hud-icon-btn hud-ai-btn" data-btn-ai="true" aria-label="ASTRAEA-IX Gemini Kaptanı Aç veya Kapat" title="ASTRAEA-IX Gemini Kaptanı [G]" aria-pressed="false" tabindex="-1">${ICON_GEMINI_AI}<span class="hud-ai-tag">AI</span></button>
           <button type="button" class="hud-icon-btn" data-btn-photo="true" aria-label="Fotoğraf Modu" title="Fotoğraf Modu [V]" tabindex="-1">${ICON_CAMERA}</button>
           <button type="button" class="hud-icon-btn" data-btn-hangar="true" aria-label="Hangar" title="Hangar" tabindex="-1">${ICON_HANGAR}</button>
+          <button type="button" class="hud-icon-btn" data-btn-network="true" aria-label="Galaktik Ağ" title="Liderlik &amp; Fenerler" tabindex="-1">${ICON_GLOBE}</button>
           <button type="button" class="hud-icon-btn" data-btn-codex="true" aria-label="Galaktik Kodeks" title="Galaktik Kodeks" tabindex="-1">${ICON_CODEX}</button>
           <button type="button" class="hud-icon-btn" data-btn-settings="true" aria-label="Ayarlar" title="Ayarlar" tabindex="-1">${ICON_SETTINGS}</button>
           <button type="button" class="hud-icon-btn" data-btn-fullscreen="true" aria-label="Tam Ekran" title="Tam Ekran" tabindex="-1">${ICON_FULLSCREEN}</button>
@@ -518,6 +534,7 @@ export class HudController {
           <div class="modal-actions">
             <button type="button" class="btn-primary" data-action="resume">DEVAM ET</button>
             <button type="button" class="btn-secondary" data-action="pause-hangar">HANGAR</button>
+            <button type="button" class="btn-secondary" data-action="pause-network">AĞ &amp; LİDERLİK</button>
             <button type="button" class="btn-secondary" data-action="pause-photo">FOTOĞRAF MODU [V]</button>
             <button type="button" class="btn-secondary" data-action="pause-codex">KODEKS &amp; BAŞARIMLAR</button>
             <button type="button" class="btn-secondary" data-action="pause-settings">AYARLAR</button>
@@ -546,6 +563,39 @@ export class HudController {
 
           <div class="settings-group-label" style="margin-top:6px">GEMİ KAPLAMALARI</div>
           <div class="hangar-grid" data-hangar-skins="true"></div>
+        </div>
+      </div>
+
+      <!-- GALACTIC NETWORK MODAL (LEADERBOARD + COMMUNITY BEACONS) -->
+      <div class="modal-backdrop hidden" data-modal-network="true" role="dialog" aria-modal="true" aria-label="Galaktik Ağ">
+        <div class="modal-card panel-modal-card codex-modal-card">
+          <div class="panel-modal-head">
+            <div>
+              <span class="modal-kicker" data-network-source="true">YEREL KAYIT MODU</span>
+              <h2 class="modal-title">GALAKTİK AĞ</h2>
+            </div>
+            <button type="button" class="ai-comms-close" data-close-network="true" aria-label="Kapat">${ICON_CLOSE}</button>
+          </div>
+
+          <div class="codex-tabs" role="tablist">
+            <button type="button" class="seg-btn active" data-network-tab="lb" role="tab">LİDERLİK TABLOSU</button>
+            <button type="button" class="seg-btn" data-network-tab="beacons" role="tab">YÖRÜNGE FENERLERİ</button>
+          </div>
+
+          <div data-network-pane="lb">
+            <div class="network-list" data-network-list="true"></div>
+            <div class="panel-modal-footer" style="margin-top:12px">
+              <button type="button" class="btn-primary" data-submit-score="true">EN İYİ SKORUMU GÖNDER</button>
+            </div>
+          </div>
+
+          <div class="hidden" data-network-pane="beacons">
+            <form class="beacon-form" data-beacon-form="true">
+              <input type="text" class="ai-comms-input" data-beacon-input="true" maxlength="120" placeholder="Bu diyara kısa bir kâşif notu bırak..." />
+              <button type="submit" class="btn-primary photo-capture-btn">FENER BIRAK</button>
+            </form>
+            <div class="network-list" data-beacon-list="true" style="margin-top:10px"></div>
+          </div>
         </div>
       </div>
 
@@ -626,6 +676,18 @@ export class HudController {
             <label class="settings-row settings-check">
               <span>Y-Eksenini Ters Çevir</span>
               <input type="checkbox" data-setting="invertPitch" />
+            </label>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-group-label">KAPTAN &amp; CANLI SUNUCU (İSTEĞE BAĞLI)</div>
+            <label class="settings-row">
+              <span>Kaptan Adı</span>
+              <input type="text" class="settings-text-input" maxlength="24" data-setting-text="captainName" placeholder="KAPTAN" />
+            </label>
+            <label class="settings-row">
+              <span>API Sunucu Adresi</span>
+              <input type="url" class="settings-text-input" maxlength="180" data-setting-text="apiBaseUrl" placeholder="https://api.ornek.com" />
             </label>
           </div>
 
@@ -765,6 +827,13 @@ export class HudController {
     this.settingsModalEl = this.root.querySelector('[data-modal-settings]')!;
     this.codexModalEl = this.root.querySelector('[data-modal-codex]')!;
     this.hangarModalEl = this.root.querySelector('[data-modal-hangar]')!;
+    this.networkModalEl = this.root.querySelector('[data-modal-network]')!;
+    this.networkSourceEl = this.root.querySelector('[data-network-source]')!;
+    this.networkListEl = this.root.querySelector('[data-network-list]')!;
+    this.beaconListEl = this.root.querySelector('[data-beacon-list]')!;
+    this.networkLbPaneEl = this.root.querySelector('[data-network-pane="lb"]')!;
+    this.networkBcnPaneEl = this.root.querySelector('[data-network-pane="beacons"]')!;
+    this.beaconInputEl = this.root.querySelector('[data-beacon-input]')!;
     this.hangarCreditsEl = this.root.querySelector('[data-hangar-credits]')!;
     this.hangarUpgradesEl = this.root.querySelector('[data-hangar-upgrades]')!;
     this.hangarSkinsEl = this.root.querySelector('[data-hangar-skins]')!;
@@ -903,9 +972,44 @@ export class HudController {
     const openHangar = () => {
       this.setSettingsOpen(false);
       this.setCodexOpen(false);
+      this.setNetworkOpen(false);
       this.setHangarOpen(true);
       this.callbacks.onOpenHangar?.();
     };
+    const openNetwork = () => {
+      this.setSettingsOpen(false);
+      this.setCodexOpen(false);
+      this.setHangarOpen(false);
+      this.setNetworkOpen(true);
+      this.callbacks.onOpenNetwork?.();
+    };
+
+    this.root.querySelector('[data-title-network]')!.addEventListener('click', openNetwork);
+    this.root.querySelector('[data-btn-network]')!.addEventListener('click', openNetwork);
+    this.root.querySelector('[data-action="pause-network"]')!.addEventListener('click', openNetwork);
+    this.root.querySelectorAll('[data-close-network]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setNetworkOpen(false));
+    });
+    this.networkModalEl.querySelectorAll<HTMLButtonElement>('[data-network-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.networkTab;
+        this.networkModalEl.querySelectorAll('[data-network-tab]').forEach((b) => {
+          b.classList.toggle('active', (b as HTMLElement).dataset.networkTab === tab);
+        });
+        this.networkLbPaneEl.classList.toggle('hidden', tab !== 'lb');
+        this.networkBcnPaneEl.classList.toggle('hidden', tab !== 'beacons');
+      });
+    });
+    this.root.querySelector('[data-submit-score]')!.addEventListener('click', () => {
+      this.callbacks.onSubmitLeaderboard?.();
+    });
+    this.root.querySelector('[data-beacon-form]')!.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const msg = this.beaconInputEl.value.trim();
+      if (msg.length < 4) return;
+      this.beaconInputEl.value = '';
+      this.callbacks.onPostBeacon?.(msg);
+    });
 
     this.root.querySelector('[data-title-hangar]')!.addEventListener('click', openHangar);
     this.root.querySelector('[data-btn-hangar]')!.addEventListener('click', openHangar);
@@ -975,6 +1079,14 @@ export class HudController {
         if (!key) return;
         const val = input.type === 'checkbox' ? input.checked : Number(input.value);
         this.callbacks.onSettingsChange?.({ [key]: val } as Partial<GameSettings>);
+      });
+    });
+
+    this.settingsModalEl.querySelectorAll<HTMLInputElement>('[data-setting-text]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const key = input.dataset.settingText as 'captainName' | 'apiBaseUrl' | undefined;
+        if (!key) return;
+        this.callbacks.onSettingsChange?.({ [key]: input.value.trim() } as Partial<GameSettings>);
       });
     });
 
@@ -1842,6 +1954,10 @@ export class HudController {
     setRange('sfxVolume', settings.sfxVolume);
     setRange('sensitivity', settings.sensitivity);
     setRange('fov', settings.fov);
+    const capEl = this.settingsModalEl.querySelector<HTMLInputElement>('[data-setting-text="captainName"]');
+    if (capEl && document.activeElement !== capEl) capEl.value = settings.captainName;
+    const apiEl = this.settingsModalEl.querySelector<HTMLInputElement>('[data-setting-text="apiBaseUrl"]');
+    if (apiEl && document.activeElement !== apiEl) apiEl.value = settings.apiBaseUrl;
 
     const setText = (sel: string, txt: string) => {
       const el = this.settingsModalEl.querySelector(sel);
@@ -1873,6 +1989,56 @@ export class HudController {
   setHangarOpen(open: boolean): void {
     this.hangarOpen = open;
     this.hangarModalEl.classList.toggle('hidden', !open);
+  }
+
+  setNetworkOpen(open: boolean): void {
+    this.networkOpen = open;
+    this.networkModalEl.classList.toggle('hidden', !open);
+  }
+
+  renderNetwork(
+    source: 'server' | 'local',
+    entries: readonly LocalLeaderboardItem[],
+    beacons: readonly LocalBeaconItem[],
+    activeRealmName: string,
+  ): void {
+    this.networkSourceEl.textContent =
+      source === 'server'
+        ? '● CANLI SUNUCU BAĞLI'
+        : '○ YEREL KAYIT MODU (CANLI SUNUCU İÇİN AYARLAR → API)';
+
+    if (entries.length === 0) {
+      this.networkListEl.innerHTML = `<p class="network-empty">Henüz skor kaydı yok. İlk kaydı gönder!</p>`;
+    } else {
+      this.networkListEl.innerHTML = entries
+        .map(
+          (e, i) => `
+          <div class="network-row">
+            <span class="net-rank">#${i + 1}</span>
+            <strong class="net-name">${e.captain.replace(/</g, '&lt;')}</strong>
+            <span class="net-meta">${e.mode === 'combat' ? 'SAVAŞ' : 'KEŞİF'} · ${e.bossesDefeated} Boss</span>
+            <span class="net-score">${Math.round(e.score).toLocaleString('tr-TR')}</span>
+          </div>`,
+        )
+        .join('');
+    }
+
+    if (beacons.length === 0) {
+      this.beaconListEl.innerHTML = `<p class="network-empty">${activeRealmName} diyarında henüz fener bırakılmamış.</p>`;
+    } else {
+      this.beaconListEl.innerHTML = beacons
+        .map(
+          (b) => `
+          <div class="network-beacon">
+            <div class="network-beacon-head">
+              <strong>◈ ${b.captain.replace(/</g, '&lt;')}</strong>
+              <span>(${b.x}, ${b.y}, ${b.z})</span>
+            </div>
+            <p>${b.message.replace(/</g, '&lt;')}</p>
+          </div>`,
+        )
+        .join('');
+    }
   }
 
   setPhotoMode(active: boolean): void {
@@ -1963,6 +2129,7 @@ export class HudController {
       this.settingsOpen ||
       this.codexOpen ||
       this.hangarOpen ||
+      this.networkOpen ||
       this.photoModeOpen ||
       Boolean(this.activeChoicePrompt)
     );

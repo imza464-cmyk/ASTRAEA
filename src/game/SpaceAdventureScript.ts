@@ -22,11 +22,15 @@ import {
   clearSavedRun,
   createDefaultSettings,
   getAchievementDef,
+  loadLocalBeacons,
+  loadLocalLeaderboard,
   loadProfile,
   loadSavedRun,
   loadSettings,
   mergeRunIntoProfile,
   saveActiveRun,
+  saveLocalBeacon,
+  saveLocalLeaderboardEntry,
   saveProfile,
   saveSettings,
   type GalacticProfile,
@@ -117,9 +121,14 @@ import {
   type OdysseyTransitionResult,
 } from './odysseyStory';
 import {
+  fetchLeaderboard,
   fetchOdysseyStatus,
+  fetchRealmBeacons,
+  postRealmBeacon,
   requestOdysseyNarration,
   sendOdysseyComms,
+  setApiBaseUrl,
+  submitLeaderboardEntry,
   type AiCommsDirective,
   type CommsHistoryEntry,
   type OdysseyNarratePayload,
@@ -559,7 +568,18 @@ export class SpaceAdventureScript extends THREE.Object3D {
       onPhotoZoom: (delta) => {
         this.photoOrbitDist = THREE.MathUtils.clamp(this.photoOrbitDist + delta, 5.5, 28);
       },
+      onOpenNetwork: () => {
+        this.input.clearAll();
+        void this.refreshNetworkModal();
+      },
+      onSubmitLeaderboard: () => {
+        void this.handleSubmitScore();
+      },
+      onPostBeacon: (msg) => {
+        void this.handlePostBeacon(msg);
+      },
     });
+    setApiBaseUrl(this.settings.apiBaseUrl);
     this.applySettingsToSystems();
     this.applyEquippedShipSkin();
     this.hud.syncSettings(this.settings);
@@ -631,14 +651,80 @@ export class SpaceAdventureScript extends THREE.Object3D {
     );
   }
 
+  private async refreshNetworkModal(): Promise<void> {
+    const realmCfg = getRealmConfig(this.state.realm);
+    try {
+      const [lb, bcn] = await Promise.all([
+        fetchLeaderboard('all'),
+        fetchRealmBeacons(this.state.realm),
+      ]);
+      this.hud.renderNetwork('server', lb.entries, bcn.beacons, realmCfg.name);
+    } catch {
+      this.hud.renderNetwork(
+        'local',
+        loadLocalLeaderboard(),
+        loadLocalBeacons(this.state.realm),
+        realmCfg.name,
+      );
+    }
+  }
+
+  private async handleSubmitScore(): Promise<void> {
+    const score = Math.max(this.state.score, this.profile.bestScore);
+    const payload = {
+      captain: this.settings.captainName || 'KAPTAN',
+      score,
+      mode: this.state.mode,
+      branch: this.odyssey.branch,
+      bossesDefeated: this.profile.defeatedBossRealms.length,
+    };
+    saveLocalLeaderboardEntry({
+      id: `local_${Date.now()}`,
+      ...payload,
+      createdAt: Date.now(),
+    });
+    try {
+      await submitLeaderboardEntry(payload);
+      this.hud.showBanner('SKOR CANLI LİDERLİK TABLOSUNA KAYDEDİLDİ', 2800);
+    } catch {
+      this.hud.showBanner('SKOR YEREL ŞEREF TABLOSUNA KAYDEDİLDİ', 2800);
+    }
+    void this.refreshNetworkModal();
+  }
+
+  private async handlePostBeacon(message: string): Promise<void> {
+    const beacon = {
+      captain: this.settings.captainName || 'KAPTAN',
+      realm: this.state.realm,
+      message,
+      x: Math.round(this.shipPos.x),
+      y: Math.round(this.shipPos.y),
+      z: Math.round(this.shipPos.z),
+    };
+    saveLocalBeacon({ id: `local_${Date.now()}`, ...beacon, createdAt: Date.now() });
+    try {
+      await postRealmBeacon(beacon);
+      this.hud.showBanner('YÖRÜNGE FENERİ GALAKSİ AĞINA BIRAKILDI', 2800);
+    } catch {
+      this.hud.showBanner('YÖRÜNGE FENERİ YEREL SEYİR DEFTERİNE KAYDEDİLDİ', 2800);
+    }
+    this.sound.playDiscoveryChime();
+    void this.refreshNetworkModal();
+  }
+
   private handleSettingsChange(patch: Partial<GameSettings>): void {
+    const prevApi = this.settings.apiBaseUrl;
     this.settings = {
       ...this.settings,
       ...patch,
     };
     saveSettings(this.settings);
+    setApiBaseUrl(this.settings.apiBaseUrl);
     this.applySettingsToSystems();
     this.hud.syncSettings(this.settings);
+    if (patch.apiBaseUrl !== undefined && patch.apiBaseUrl !== prevApi) {
+      void this.checkGeminiBackendStatus();
+    }
   }
 
   private handleResetSettings(): void {
@@ -1093,7 +1179,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.realmKills = 0;
     this.activeBoss = null;
     this.bossPhaseShown = 1;
-    this.hud.syncBossHud(null);
+    this.hud?.syncBossHud(null);
 
     const cfg = getRealmConfig(realmId);
     const scene = this.runtime.scene;
@@ -1523,6 +1609,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
         this.hud.setSettingsOpen(false);
         this.hud.setCodexOpen(false);
         this.hud.setHangarOpen(false);
+        this.hud.setNetworkOpen(false);
         return;
       }
       if (this.hud.isCommsOpen()) {

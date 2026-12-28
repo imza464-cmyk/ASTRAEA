@@ -1,6 +1,8 @@
 export interface OdysseyStatusResponse {
   geminiConfigured: boolean;
   model: string;
+  leaderboardEnabled?: boolean;
+  beaconsEnabled?: boolean;
 }
 
 export interface OdysseyNarratePayload {
@@ -87,6 +89,44 @@ export interface OdysseyCommsResponse {
   directive?: AiCommsDirective;
 }
 
+export interface RemoteLeaderboardEntry {
+  id: string;
+  captain: string;
+  score: number;
+  mode: 'explore' | 'combat';
+  branch: string;
+  bossesDefeated: number;
+  createdAt: number;
+}
+
+export interface RemoteBeaconEntry {
+  id: string;
+  captain: string;
+  realm: 'helios' | 'crystal' | 'forge' | 'citadel';
+  message: string;
+  x: number;
+  y: number;
+  z: number;
+  createdAt: number;
+}
+
+let customApiBase = '';
+
+export function setApiBaseUrl(url: string): void {
+  customApiBase = url.trim().replace(/\/+$/, '');
+}
+
+export function getApiBaseUrl(): string {
+  if (customApiBase) return customApiBase;
+  const envBase = (import.meta as unknown as { env?: { VITE_API_BASE?: string } }).env?.VITE_API_BASE;
+  return typeof envBase === 'string' ? envBase.trim().replace(/\/+$/, '') : '';
+}
+
+function resolveApiUrl(path: string): string {
+  const base = getApiBaseUrl();
+  return base ? `${base}${path}` : path;
+}
+
 async function fetchJsonWithTimeout<T>(
   url: string,
   init?: RequestInit,
@@ -95,7 +135,7 @@ async function fetchJsonWithTimeout<T>(
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
+    const res = await fetch(resolveApiUrl(url), {
       ...init,
       signal: controller.signal,
       headers: {
@@ -148,5 +188,60 @@ export function sendOdysseyComms(payload: OdysseyCommsPayload): Promise<OdysseyC
       body: JSON.stringify(payload),
     },
     24000,
+  );
+}
+
+export function fetchLeaderboard(
+  mode: 'all' | 'explore' | 'combat' = 'all',
+): Promise<{ entries: RemoteLeaderboardEntry[]; source: string }> {
+  return fetchJsonWithTimeout(
+    `/api/odyssey/leaderboard?mode=${encodeURIComponent(mode)}&limit=20`,
+    { method: 'GET' },
+    7000,
+  );
+}
+
+export function submitLeaderboardEntry(payload: {
+  captain: string;
+  score: number;
+  mode: 'explore' | 'combat';
+  branch: string;
+  bossesDefeated: number;
+}): Promise<{ entry: RemoteLeaderboardEntry; entries: RemoteLeaderboardEntry[] }> {
+  return fetchJsonWithTimeout(
+    '/api/odyssey/leaderboard',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    8000,
+  );
+}
+
+export function fetchRealmBeacons(
+  realm: 'helios' | 'crystal' | 'forge' | 'citadel',
+): Promise<{ beacons: RemoteBeaconEntry[]; source: string }> {
+  return fetchJsonWithTimeout(
+    `/api/odyssey/beacons?realm=${encodeURIComponent(realm)}`,
+    { method: 'GET' },
+    7000,
+  );
+}
+
+export function postRealmBeacon(payload: {
+  captain: string;
+  realm: 'helios' | 'crystal' | 'forge' | 'citadel';
+  message: string;
+  x: number;
+  y: number;
+  z: number;
+}): Promise<{ beacon: RemoteBeaconEntry; beacons: RemoteBeaconEntry[] }> {
+  return fetchJsonWithTimeout(
+    '/api/odyssey/beacons',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    8000,
   );
 }

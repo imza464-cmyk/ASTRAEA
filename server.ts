@@ -17,8 +17,19 @@ import {
   shouldTrustProxy,
 } from './src/server/odysseyGuards.ts';
 
+import { LiveUniverseStore } from './src/server/liveUniverseStore.ts';
+import type { RealmId } from './src/game/spaceRules.ts';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+const universeStore = new LiveUniverseStore(path.resolve(__dirname, 'data', 'universe.json'));
+const leaderboardLimiter = new SlidingWindowRateLimiter(12, 60_000);
+const beaconLimiter = new SlidingWindowRateLimiter(8, 60_000);
 
 const GEMINI_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash';
@@ -202,6 +213,7 @@ function verifySameOrigin(req: Request, res: Response, next: NextFunction): void
       TRUST_PROXY_ENABLED && typeof req.headers['x-forwarded-host'] === 'string'
         ? req.headers['x-forwarded-host']
         : undefined,
+    allowedOrigins: ALLOWED_ORIGINS,
   });
   if (!allowed) {
     res.status(403).json({
@@ -244,12 +256,83 @@ async function createApp(): Promise<express.Express> {
   app.set('trust proxy', TRUST_PROXY_ENABLED ? 1 : false);
   app.use(express.json({ limit: '64kb' }));
 
+  // Optional CORS headers for hybrid GitHub Pages + self-hosted API deployments
+  app.use('/api/odyssey', (req: Request, res: Response, next: NextFunction) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (
+      origin &&
+      ALLOWED_ORIGINS.length > 0 &&
+      isAllowedSameOriginRequest({
+        origin,
+        host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+        allowedOrigins: ALLOWED_ORIGINS,
+      })
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/odyssey/status', (_req: Request, res: Response) => {
     res.json({
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       model: GEMINI_MODEL,
       fallbackModel: FALLBACK_GEMINI_MODEL,
+      leaderboardEnabled: true,
+      beaconsEnabled: true,
     });
+  });
+
+  app.get('/api/odyssey/leaderboard', (req: Request, res: Response) => {
+    const modeRaw = sanitizeShortText(req.query.mode, 16);
+    const mode = modeRaw === 'combat' || modeRaw === 'explore' ? modeRaw : 'all';
+    const limit = clampInt(req.query.limit, 1, 50, 20);
+    res.json({ entries: universeStore.getLeaderboard(mode, limit), source: 'server' });
+  });
+
+  app.post('/api/odyssey/leaderboard', verifySameOrigin, (req: Request, res: Response) => {
+    const rate = leaderboardLimiter.check(getClientKey(req));
+    if (!rate.allowed) {
+      res.status(429).json({ error: 'Çok fazla skor gönderimi. Biraz bekleyip tekrar deneyin.' });
+      return;
+    }
+    const result = universeStore.addLeaderboardEntry((req.body ?? {}) as Record<string, unknown>);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error ?? 'Geçersiz skor kaydı.' });
+      return;
+    }
+    res.status(201).json({ entry: result.entry, entries: universeStore.getLeaderboard('all', 20) });
+  });
+
+  app.get('/api/odyssey/beacons', (req: Request, res: Response) => {
+    const realmRaw = sanitizeShortText(req.query.realm, 16);
+    const realm =
+      realmRaw === 'helios' || realmRaw === 'crystal' || realmRaw === 'forge' || realmRaw === 'citadel'
+        ? (realmRaw as RealmId)
+        : undefined;
+    res.json({ beacons: universeStore.getBeacons(realm, 24), source: 'server' });
+  });
+
+  app.post('/api/odyssey/beacons', verifySameOrigin, (req: Request, res: Response) => {
+    const rate = beaconLimiter.check(getClientKey(req));
+    if (!rate.allowed) {
+      res.status(429).json({ error: 'Çok sık fener bırakıldı. Biraz bekleyip tekrar deneyin.' });
+      return;
+    }
+    const result = universeStore.addBeacon((req.body ?? {}) as Record<string, unknown>);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error ?? 'Geçersiz fener verisi.' });
+      return;
+    }
+    const realm = result.beacon?.realm;
+    res.status(201).json({ beacon: result.beacon, beacons: universeStore.getBeacons(realm, 24) });
   });
 
   app.post(

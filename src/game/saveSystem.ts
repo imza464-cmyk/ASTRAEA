@@ -14,6 +14,29 @@ export interface GameSettings {
   invertPitch: boolean;
   fov: number; // 54..78
   showFps: boolean;
+  captainName: string;
+  apiBaseUrl: string;
+}
+
+export interface LocalLeaderboardItem {
+  id: string;
+  captain: string;
+  score: number;
+  mode: 'explore' | 'combat';
+  branch: string;
+  bossesDefeated: number;
+  createdAt: number;
+}
+
+export interface LocalBeaconItem {
+  id: string;
+  captain: string;
+  realm: RealmId;
+  message: string;
+  x: number;
+  y: number;
+  z: number;
+  createdAt: number;
 }
 
 export type AchievementId =
@@ -67,6 +90,8 @@ export const SETTINGS_STORAGE_KEY = 'astraea_settings_v1';
 export const PROFILE_STORAGE_KEY = 'astraea_profile_v1';
 export const ACTIVE_RUN_STORAGE_KEY = 'astraea_active_run_v1';
 export const LEGACY_BEST_SCORE_KEY = 'astraea_best_score_v1';
+export const LOCAL_LEADERBOARD_KEY = 'astraea_local_leaderboard_v1';
+export const LOCAL_BEACONS_KEY = 'astraea_local_beacons_v1';
 
 const VALID_REALMS: readonly RealmId[] = ['helios', 'crystal', 'forge', 'citadel'];
 
@@ -183,6 +208,14 @@ function uniqueStrings(list: unknown, maxLen = 64): string[] {
   return out;
 }
 
+function sanitizeApiBase(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (!/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/.*)?$/.test(trimmed)) return '';
+  return trimmed.slice(0, 180);
+}
+
 export function createDefaultSettings(): GameSettings {
   return {
     quality: 'high',
@@ -194,6 +227,8 @@ export function createDefaultSettings(): GameSettings {
     invertPitch: false,
     fov: 62,
     showFps: false,
+    captainName: 'KAPTAN',
+    apiBaseUrl: '',
   };
 }
 
@@ -206,6 +241,8 @@ export function sanitizeSettings(raw: unknown): GameSettings {
       ? obj.quality
       : def.quality;
 
+  const capRaw = typeof obj.captainName === 'string' ? obj.captainName.replace(/[<>]/g, '').trim() : '';
+
   return {
     quality,
     bloomEnabled: typeof obj.bloomEnabled === 'boolean' ? obj.bloomEnabled : def.bloomEnabled,
@@ -216,6 +253,8 @@ export function sanitizeSettings(raw: unknown): GameSettings {
     invertPitch: typeof obj.invertPitch === 'boolean' ? obj.invertPitch : def.invertPitch,
     fov: Math.round(clampNum(obj.fov, 54, 78, def.fov)),
     showFps: typeof obj.showFps === 'boolean' ? obj.showFps : def.showFps,
+    captainName: (capRaw || def.captainName).slice(0, 24),
+    apiBaseUrl: sanitizeApiBase(obj.apiBaseUrl),
   };
 }
 
@@ -490,4 +529,55 @@ export function clearSavedRun(): void {
   } catch {
     // Ignore
   }
+}
+
+export function loadLocalLeaderboard(): LocalLeaderboardItem[] {
+  const storage = getStorage();
+  if (!storage) return [];
+  try {
+    const raw = JSON.parse(storage.getItem(LOCAL_LEADERBOARD_KEY) || '[]');
+    return Array.isArray(raw) ? raw.slice(0, 25) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalLeaderboardEntry(entry: LocalLeaderboardItem): LocalLeaderboardItem[] {
+  const list = [...loadLocalLeaderboard(), entry]
+    .sort((a, b) => b.score - a.score || b.createdAt - a.createdAt)
+    .slice(0, 25);
+  const storage = getStorage();
+  if (storage) {
+    try {
+      storage.setItem(LOCAL_LEADERBOARD_KEY, JSON.stringify(list));
+    } catch {
+      // Ignore
+    }
+  }
+  return list;
+}
+
+export function loadLocalBeacons(realm?: RealmId): LocalBeaconItem[] {
+  const storage = getStorage();
+  if (!storage) return [];
+  try {
+    const raw = JSON.parse(storage.getItem(LOCAL_BEACONS_KEY) || '[]');
+    const list: LocalBeaconItem[] = Array.isArray(raw) ? raw.slice(0, 32) : [];
+    return realm ? list.filter((b) => b.realm === realm) : list;
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalBeacon(beacon: LocalBeaconItem): LocalBeaconItem[] {
+  const list = [beacon, ...loadLocalBeacons()].slice(0, 32);
+  const storage = getStorage();
+  if (storage) {
+    try {
+      storage.setItem(LOCAL_BEACONS_KEY, JSON.stringify(list));
+    } catch {
+      // Ignore
+    }
+  }
+  return list.filter((b) => b.realm === beacon.realm);
 }

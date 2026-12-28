@@ -54,23 +54,35 @@ export interface OriginCheckHeaders {
   origin?: string;
   host?: string;
   forwardedHost?: string;
+  allowedOrigins?: readonly string[];
 }
 
 /**
  * Verifies that browser-originated POST requests (which include an Origin header)
- * come from the same host serving the app, preventing third-party websites from
- * draining server-side Gemini quota. Requests without an Origin header (same-origin
- * non-CORS or CLI health checks) are allowed and still governed by rate limits.
+ * come from the same host serving the app (or an explicitly configured CORS origin
+ * in ALLOWED_ORIGINS), preventing third-party websites from draining Gemini quota.
  */
 export function isAllowedSameOriginRequest(headers: OriginCheckHeaders): boolean {
   const rawOrigin = headers.origin?.trim();
   if (!rawOrigin) return true;
 
   let originHost = '';
+  let originFull = '';
   try {
-    originHost = new URL(rawOrigin).host.toLowerCase();
+    const parsed = new URL(rawOrigin);
+    originHost = parsed.host.toLowerCase();
+    originFull = parsed.origin.toLowerCase();
   } catch {
     return false;
+  }
+
+  if (headers.allowedOrigins && headers.allowedOrigins.length > 0) {
+    for (const entry of headers.allowedOrigins) {
+      const clean = entry.trim().toLowerCase().replace(/\/+$/, '');
+      if (clean && (clean === originFull || clean === originHost)) {
+        return true;
+      }
+    }
   }
 
   const allowedHosts = new Set<string>();

@@ -2623,5 +2623,107 @@ body[data-photo='on'] .achievement-toast {
   }
 }
 
+/* ==========================================================================
+   FAZ 3: GALACTIC NETWORK, LEADERBOARD & ORBIT BEACONS
+   ========================================================================== */
+.settings-text-input {
+  width: min(210px, 50vw);
+  padding: 6px 10px;
+  background: rgba(5, 9, 20, 0.9);
+  border: 1px solid rgba(126, 208, 242, 0.34);
+  color: #eef4fc;
+  font-family: var(--font-body);
+  font-size: 0.82rem;
+}
+
+.settings-text-input:focus {
+  outline: none;
+  border-color: var(--cyan-accent);
+}
+
+.network-list {
+  display: grid;
+  gap: 8px;
+  max-height: 44vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.network-empty {
+  margin: 12px 0;
+  font-size: 0.86rem;
+  color: var(--muted-slate);
+  text-align: center;
+}
+
+.network-row {
+  display: grid;
+  grid-template-columns: 42px 1fr auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 12px;
+  background: rgba(6, 11, 24, 0.78);
+  border: 1px solid rgba(126, 208, 242, 0.16);
+  font-size: 0.82rem;
+}
+
+.net-rank {
+  font-family: var(--font-display);
+  color: var(--amber-accent);
+  font-weight: 700;
+}
+
+.net-name {
+  color: #eef4fc;
+}
+
+.net-meta {
+  font-size: 0.72rem;
+  color: var(--muted-slate);
+}
+
+.net-score {
+  font-family: var(--font-display);
+  color: var(--cyan-accent);
+  font-weight: 700;
+}
+
+.beacon-form {
+  display: flex;
+  gap: 8px;
+}
+
+.beacon-form input {
+  flex: 1;
+}
+
+.network-beacon {
+  padding: 10px 12px;
+  background: rgba(6, 11, 24, 0.78);
+  border: 1px solid rgba(44, 230, 168, 0.25);
+  border-left: 3px solid var(--emerald-warp);
+}
+
+.network-beacon-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  color: var(--emerald-warp);
+  margin-bottom: 4px;
+}
+
+.network-beacon-head span {
+  font-family: ui-monospace, monospace;
+  color: var(--muted-slate);
+  font-size: 0.7rem;
+}
+
+.network-beacon p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #dce8f7;
+}
+
+
 
 
