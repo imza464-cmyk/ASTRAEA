@@ -1918,7 +1918,7 @@ export function createStarRelicMesh(): RelicMeshRig {
       fragmentShader: `
         varying vec2 vUv;
         void main() {
-          float fadeY = pow(sin(vUv.y * 3.14159265), 2.2);
+          float fadeY = pow(max(0.0, sin(vUv.y * 3.14159265)), 2.2);
           vec3 col = mix(vec3(1.0, 0.72, 0.2), vec3(1.0, 0.94, 0.72), fadeY);
           gl_FragColor = vec4(col, fadeY * 0.42);
         }
@@ -2445,13 +2445,13 @@ export function createScannerPulseMesh(): ScannerPulseRig {
     },
     vertexShader: /* glsl */ `
       varying vec3 vNormal;
-      varying vec3 vViewDir;
+      varying vec3 vWorldPos;
       varying vec3 vLocalPos;
       void main() {
         vLocalPos = normalize(position);
         vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
         vNormal = normalize(mat3(modelMatrix) * normal);
-        vViewDir = normalize(cameraPosition - wp.xyz);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -2459,13 +2459,19 @@ export function createScannerPulseMesh(): ScannerPulseRig {
       uniform float uOpacity;
       uniform vec3 uColor;
       varying vec3 vNormal;
-      varying vec3 vViewDir;
+      varying vec3 vWorldPos;
       varying vec3 vLocalPos;
       void main() {
-        float fresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewDir))), 2.6);
+        vec3 viewVec = cameraPosition - vWorldPos;
+        float viewDist = length(viewVec);
+        vec3 V = viewVec / max(viewDist, 0.0001);
+        vec3 N = vNormal / max(length(vNormal), 0.0001);
+        float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+        float fresnel = pow(max(0.0, 1.0 - ndotv), 2.6);
+        float camFade = smoothstep(1.5, 6.5, viewDist);
         float rings = 0.72 + 0.28 * sin(vLocalPos.y * 28.0);
-        float alpha = fresnel * rings * uOpacity * 1.45;
-        gl_FragColor = vec4(uColor * (1.1 + fresnel * 0.5), clamp(alpha, 0.0, 0.95));
+        float alpha = clamp(fresnel * rings * uOpacity * camFade * 1.45, 0.0, 0.85);
+        gl_FragColor = vec4(uColor * (1.05 + fresnel * 0.45), alpha);
       }
     `,
   });

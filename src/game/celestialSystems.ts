@@ -452,7 +452,7 @@ function createPhotorealPlanetMaterial(
         lit += uSunColor * spec * 1.25;
 
         // Physically directional Fresnel atmospheric limb scatter (bright on sunlit limb, dark on night limb)
-        float fresnel = pow(1.0 - max(dot(Ngeom, V), 0.0), 3.2);
+        float fresnel = pow(clamp(1.0 - clamp(dot(Ngeom, V), 0.0, 1.0), 0.0, 1.0), 3.2);
         float sunLimb = smoothstep(-0.28, 0.45, NdotLgeom);
         vec3 rimCol = mix(uAtmoColor, sunsetCol, twilightBand * 0.6);
         lit += rimCol * fresnel * sunLimb * atmoStrength * 0.92;
