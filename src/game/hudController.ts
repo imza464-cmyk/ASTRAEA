@@ -196,7 +196,9 @@ export class HudController {
 
       <!-- TITLE SCREEN -->
       <section class="title-screen" aria-label="Başlangıç Ekranı">
-        <div></div>
+        <div class="title-top-bar">
+          <a class="site-return-link" href="./index.html">← ASTRAEA Ana Sayfa</a>
+        </div>
         <div class="title-lockup-col">
           <svg class="title-emblem" viewBox="0 0 420 144" role="img" aria-label="ASTRAEA Kozmik Odise">
             <g transform="translate(38, 66)">

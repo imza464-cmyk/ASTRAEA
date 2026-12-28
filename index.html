@@ -2,11 +2,11 @@
 <html lang="tr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>ASTRAEA: Kozmik Odise</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ASTRAEA: Kozmik Odise — 3D WebXR Uzay Keşif ve Macera Oyunu</title>
     <meta
       name="description"
-      content="Samanyolu'nun dört büyük diyarında gezegenlerin yörüngelerini keşfet, 5 bölümlük kozmik odiseyi tamamla ve Gemini destekli ASTRAEA-IX gemi bilinciyle derin uzayda yolculuk yap."
+      content="Samanyolu'nun dört büyük sarmal koluna yayılan, Three.js, WebXR ve Gemini destekli ASTRAEA-IX gemi bilinciyle güçlendirilmiş 3D uzay keşif ve macera oyunu. Tarayıcıda hemen oyna."
     />
     <meta property="og:title" content="ASTRAEA: Kozmik Odise" />
     <meta
@@ -14,17 +14,549 @@
       content="Samanyolu'nun dört büyük diyarında gezegenlerin yörüngelerini keşfet, 5 bölümlük kozmik odiseyi tamamla ve Gemini destekli ASTRAEA-IX gemi bilinciyle derin uzayda yolculuk yap."
     />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://imza464-cmyk.github.io/ASTRAEA/" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#050814" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060914'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%2338d9f5' stroke-width='2.5' stroke-dasharray='7 5'/%3E%3Cpolygon points='32,6 39,25 58,32 39,39 32,58 25,39 6,32 25,25' fill='%23f5a623' stroke='%23ffe5ad' stroke-width='1.5'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23060914' stroke='%23ffe5ad' stroke-width='2'/%3E%3C/svg%3E"
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/src/index.css" />
+    <link rel="stylesheet" href="/src/site/site.css" />
   </head>
-  <body data-state="title" data-sector="1" data-score="0" data-hp="5" data-relics="0">
-    <div id="hud-root"></div>
-    <script type="module" src="/src/index.ts"></script>
+  <body>
+    <canvas id="cosmos-canvas" aria-hidden="true"></canvas>
+    <div class="ambient-grid" aria-hidden="true"></div>
+
+    <!-- STICKY NAVBAR -->
+    <header class="navbar" id="navbar">
+      <div class="container nav-inner">
+        <a href="#top" class="brand" aria-label="ASTRAEA Ana Sayfa">
+          <svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="32" cy="32" r="24" fill="none" stroke="#38d9f5" stroke-width="2" stroke-dasharray="7 5" />
+            <polygon points="32,4 39,25 60,32 39,39 32,60 25,39 4,32 25,25" fill="#f5a623" stroke="#ffe5ad" stroke-width="1.5" />
+            <circle cx="32" cy="32" r="5.5" fill="#060914" stroke="#ffe5ad" stroke-width="2" />
+          </svg>
+          <span class="brand-wordmark">
+            <strong>ASTRAEA</strong>
+            <small>KOZMİK ODİSE</small>
+          </span>
+        </a>
+
+        <nav class="nav-links" id="nav-links" aria-label="Ana Menü">
+          <a href="#diyarlar">Diyarlar</a>
+          <a href="#odise">Odise</a>
+          <a href="#astraea-ix">ASTRAEA-IX</a>
+          <a href="#modlar">Modlar</a>
+          <a href="#kontroller">Kontroller</a>
+          <a href="#kurulum">Kurulum</a>
+        </nav>
+
+        <div class="nav-actions">
+          <a
+            href="https://github.com/imza464-cmyk/ASTRAEA"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="nav-github"
+            aria-label="GitHub Deposu"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"
+              />
+            </svg>
+            <span>GitHub</span>
+          </a>
+          <a href="./play.html" class="btn btn-primary btn-sm">Hemen Oyna</a>
+          <button
+            type="button"
+            class="nav-toggle"
+            id="nav-toggle"
+            aria-label="Menüyü Aç veya Kapat"
+            aria-expanded="false"
+            aria-controls="nav-links"
+          >
+            <span></span><span></span><span></span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- HERO SECTION -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <div class="status-pill">
+              <span class="pulse-dot" aria-hidden="true"></span>
+              <span>3D Three.js · WebXR · Gemini ASTRAEA-IX</span>
+            </div>
+
+            <h1 class="hero-title">
+              <span class="title-main">ASTRAEA</span>
+              <span class="title-sub">KOZMİK ODİSE</span>
+            </h1>
+
+            <p class="hero-lead">
+              Samanyolu’nun dört sarmal koluna yayılan <strong>25 prosedürel gezegende</strong> yörüngeye gir,
+              sıçrama portallarından atla ve yapay zekâ yardımcı kaptan <strong>ASTRAEA-IX</strong> ile
+              5 bölümlük kozmik odiseyi tamamla.
+            </p>
+
+            <div class="hero-cta-row">
+              <a href="./play.html" class="btn btn-primary btn-lg">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+                <span>Tarayıcıda Hemen Oyna</span>
+              </a>
+              <a href="./play.html?mode=explore&amp;autostart=1" class="btn btn-emerald">Keşif Modu Başlat</a>
+              <a href="./play.html?mode=combat&amp;autostart=1" class="btn btn-ghost">Savaş Modu Başlat</a>
+            </div>
+
+            <div class="hero-meta-links">
+              <a href="https://github.com/imza464-cmyk/ASTRAEA" target="_blank" rel="noopener noreferrer">
+                Açık Kaynak GitHub Deposu ↗
+              </a>
+              <span>·</span>
+              <span>Kurulum gerektirmez · Doğrudan WebGL / WebXR</span>
+            </div>
+          </div>
+
+          <!-- ORBITAL TELEMETRY RADAR PREVIEW -->
+          <div class="hero-visual" aria-hidden="true">
+            <div class="radar-card">
+              <div class="radar-card-head">
+                <span class="radar-kicker">◈ CANLI GALAKTİK TELEMETRİ</span>
+                <span class="radar-badge" id="hero-radar-realm">ORİON KOLU · SEKTÖR 1</span>
+              </div>
+
+              <div class="radar-viewport">
+                <svg class="radar-svg" viewBox="0 0 360 360">
+                  <defs>
+                    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stop-color="#38d9f5" stop-opacity="0.34" />
+                      <stop offset="45%" stop-color="#38d9f5" stop-opacity="0.08" />
+                      <stop offset="100%" stop-color="#060914" stop-opacity="0" />
+                    </radialGradient>
+                    <radialGradient id="sunOrb" cx="40%" cy="35%" r="60%">
+                      <stop offset="0%" stop-color="#fff4d1" />
+                      <stop offset="55%" stop-color="#f5a623" />
+                      <stop offset="100%" stop-color="#b85d00" />
+                    </radialGradient>
+                  </defs>
+                  <circle cx="180" cy="180" r="165" fill="url(#coreGlow)" />
+                  <circle cx="180" cy="180" r="150" fill="none" stroke="rgba(126,208,242,0.16)" stroke-dasharray="4 6" />
+                  <circle cx="180" cy="180" r="112" fill="none" stroke="rgba(56,217,245,0.28)" />
+                  <circle cx="180" cy="180" r="72" fill="none" stroke="rgba(245,166,35,0.28)" stroke-dasharray="8 6" />
+                  <line x1="180" y1="20" x2="180" y2="340" stroke="rgba(126,208,242,0.10)" />
+                  <line x1="20" y1="180" x2="340" y2="180" stroke="rgba(126,208,242,0.10)" />
+
+                  <g class="radar-sweep">
+                    <path d="M180,180 L180,30 A150,150 0 0,1 286,74 Z" fill="rgba(56,217,245,0.09)" />
+                  </g>
+
+                  <!-- Orbital Planets -->
+                  <g class="orbit-ring orbit-1">
+                    <circle cx="180" cy="108" r="8" fill="#38d9f5" />
+                    <ellipse cx="180" cy="108" rx="15" ry="5" fill="none" stroke="#a6eeff" stroke-width="1.3" transform="rotate(-18 180 108)" />
+                  </g>
+                  <g class="orbit-ring orbit-2">
+                    <circle cx="292" cy="180" r="6" fill="#2ce6a8" />
+                  </g>
+                  <g class="orbit-ring orbit-3">
+                    <circle cx="74" cy="286" r="5" fill="#d96bff" />
+                    <circle cx="180" cy="30" r="4.5" fill="#ff6b3d" />
+                  </g>
+
+                  <!-- Central Star -->
+                  <circle cx="180" cy="180" r="24" fill="url(#sunOrb)" />
+                  <circle cx="180" cy="180" r="31" fill="none" stroke="rgba(255,229,173,0.4)" stroke-width="1.2" />
+
+                  <!-- Ship Chevron -->
+                  <g transform="translate(226, 128) rotate(36)">
+                    <polygon points="0,-10 7,8 0,4 -7,8" fill="#eef4fc" stroke="#38d9f5" stroke-width="1.2" />
+                  </g>
+                </svg>
+              </div>
+
+              <div class="radar-footer">
+                <div>
+                  <span class="rf-label">GEMİ BİLİNCİ</span>
+                  <strong class="rf-value">ASTRAEA-IX</strong>
+                </div>
+                <div>
+                  <span class="rf-label">HEDEF</span>
+                  <strong class="rf-value gold">10 KALINTI</strong>
+                </div>
+                <div>
+                  <span class="rf-label">YÖRÜNGE</span>
+                  <strong class="rf-value emerald">25 DÜNYA</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TELEMETRY STAT STRIP -->
+        <div class="container">
+          <div class="stat-strip" id="stat-strip">
+            <div class="stat-item">
+              <span class="stat-num" data-stat="realms">4</span>
+              <span class="stat-label">Yıldız Diyarı</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-num" data-stat="planets">25</span>
+              <span class="stat-label">Prosedürel Gezegen</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-num" data-stat="chapters">5</span>
+              <span class="stat-label">Hikâye Bölümü</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-num" data-stat="wonders">12</span>
+              <span class="stat-label">Kadim Anıt</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-num" data-stat="relics">10</span>
+              <span class="stat-label">Yıldız Kalıntısı</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-num" data-stat="branches">3</span>
+              <span class="stat-label">Kaptan Doktrini</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 1: GALACTIC ATLAS (4 REALMS) -->
+      <section class="section" id="diyarlar">
+        <div class="container">
+          <div class="section-head reveal">
+            <span class="section-kicker">◈ GALAKTİK ATLAS</span>
+            <h2 class="section-title">Samanyolu’nun 4 Yıldız Diyarı</h2>
+            <p class="section-desc">
+              Her diyar kendi özel GLSL gökyüzü kubbesine, atmosferik gezegen sistemlerine,
+              halkalı gaz devlerine, sıçrama portallarına ve taranmayı bekleyen kadim anıtlara sahiptir.
+            </p>
+          </div>
+
+          <div class="realm-tabs" id="realm-tabs" role="tablist" aria-label="Yıldız Diyarları"></div>
+          <div class="realm-panel reveal" id="realm-panel" role="tabpanel"></div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: 5-CHAPTER ODYSSEY & PROTOCOL SIMULATOR -->
+      <section class="section section-alt" id="odise">
+        <div class="container">
+          <div class="section-head reveal">
+            <span class="section-kicker">◈ KOZMİK HİKÂYE</span>
+            <h2 class="section-title">5 Bölümlük Odise &amp; Kaptan Protokolü</h2>
+            <p class="section-desc">
+              Orion Kolu’ndan Galaktik Merkez’e uzanan yolculukta verdiğin kararlar geminin tarayıcı
+              menzilini, hızını ve finalde hangi kaptan doktrininin yazılacağını belirler.
+            </p>
+          </div>
+
+          <div class="odyssey-timeline reveal" id="odyssey-timeline"></div>
+
+          <div class="protocol-lab reveal">
+            <div class="protocol-lab-head">
+              <div>
+                <span class="section-kicker">◈ İNTERAKTİF SİMÜLATÖR</span>
+                <h3>Kaptan Protokolü &amp; Doktrin Oluşturucu</h3>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="protocol-reset">Seçimleri Sıfırla</button>
+            </div>
+
+            <div class="protocol-grid" id="protocol-prompts"></div>
+
+            <div class="doctrine-result" id="doctrine-result"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: ASTRAEA-IX AI CO-PILOT -->
+      <section class="section" id="astraea-ix">
+        <div class="container">
+          <div class="section-head reveal">
+            <span class="section-kicker">◈ GEMİNİ GEMİ BİLİNCİ</span>
+            <h2 class="section-title">ASTRAEA-IX Yapay Zekâ Kaptanı</h2>
+            <p class="section-desc">
+              Sadece sohbet etmez, gemi sistemlerini gerçek zamanlı yönetir: rota kilitler, 3D uzayda
+              gizli anomali sinyalleri açar, motorlara acil itki aktarır ve hikâye dalını şekillendirir.
+            </p>
+          </div>
+
+          <div class="ai-grid reveal">
+            <div class="ai-capabilities">
+              <div class="cap-card">
+                <span class="cap-code">set_waypoint</span>
+                <h4>Canlı Rota Kilidi</h4>
+                <p>Bulunduğun diyardaki gerçek gezegen veya sıçrama portallarından birini seçerek HUD mesafe göstergesine kilitler.</p>
+              </div>
+              <div class="cap-card">
+                <span class="cap-code">decode_anomaly</span>
+                <h4>Kuantum Sinyal Üretimi</h4>
+                <p>Gemini’den gerçek astrofizik ilhamlı yeni bir anomali kaydı alır ve önünde taranabilir 3D bir sinyal feneri oluşturur.</p>
+              </div>
+              <div class="cap-card">
+                <span class="cap-code">boost_overdrive</span>
+                <h4>Acil Motor &amp; Enerji</h4>
+                <p>İyon motorlarını anında aşırı yükler, hiper-itki yakıtını tam doldurarak sıçrama hızına çıkarır.</p>
+              </div>
+              <div class="cap-card">
+                <span class="cap-code">shift_branch</span>
+                <h4>Dinamik Hikâye Eğilimi</h4>
+                <p>Sohbetin tonuna göre <strong>Kaşif</strong>, <strong>Öncü</strong> veya <strong>Arşiv</strong> doktrin puanlarını canlı olarak günceller.</p>
+              </div>
+
+              <div class="info-callout">
+                <strong>Çevrimdışı &amp; Canlı API Mimarisi:</strong>
+                GitHub Pages sürümü tüm 3D oynanışı ve yerleşik Türkçe hikâye anlatımını API anahtarı olmadan
+                sorunsuz çalıştırır. Yerelde <code>GEMINI_API_KEY</code> ile çalıştırıldığında
+                <code>gemini-4-hydrogen</code> (ve otomatik <code>gemini-2.5-flash</code> yedeği) üzerinden
+                canlı ASTRAEA-IX telsizi açılır.
+              </div>
+            </div>
+
+            <div class="comms-demo">
+              <div class="comms-demo-head">
+                <span class="ai-dot" aria-hidden="true"></span>
+                <div>
+                  <strong>ASTRAEA-IX · TELSİZ ÖNİZLEME</strong>
+                  <small>Örnek komut seçerek taktik yanıt akışını dene</small>
+                </div>
+                <span class="demo-chip">DEMO</span>
+              </div>
+
+              <div class="comms-log" id="comms-log" role="log" aria-live="polite"></div>
+
+              <div class="comms-quick-list" id="comms-quick-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: GAME MODES -->
+      <section class="section section-alt" id="modlar">
+        <div class="container">
+          <div class="section-head reveal">
+            <span class="section-kicker">◈ İKİ FARKLI DENEYİM</span>
+            <h2 class="section-title">İki Oyun Modu</h2>
+            <p class="section-desc">
+              İster düşmansız huzurlu bir derin uzay atlası keşfi yap, ister plazma toplarıyla
+              üç farklı düşman arketipine karşı taktik çatışmaya gir.
+            </p>
+          </div>
+
+          <div class="modes-grid reveal">
+            <article class="mode-card mode-explore">
+              <div class="mode-badge">MOD 01 · HUZURLU YOLCULUK</div>
+              <h3>Keşif Modu</h3>
+              <p>
+                Hasar almadan ve düşman tehdidi olmadan Samanyolu’nun dört kolunda özgürce süzül.
+                Kozmik Tarayıcı ile 12 kadim anıtın ve 25 gezegenin sırlarını ortaya çıkar.
+              </p>
+              <ul class="mode-list">
+                <li>100% düşmansız, sınırsız hiper-itki akışı</li>
+                <li>12 Kozmik Anıt &amp; astrofizik kayıt kartları</li>
+                <li>10 Galaksi Kalıntısı ile Yükseliş Çekirdeği finali</li>
+                <li>Tüm diyarlar arası özgür portal geçişleri</li>
+              </ul>
+              <a href="./play.html?mode=explore&amp;autostart=1" class="btn btn-emerald">Keşif Modunda Oyna →</a>
+            </article>
+
+            <article class="mode-card mode-combat">
+              <div class="mode-badge">MOD 02 · TAKTİK ÇATIŞMA</div>
+              <h3>Savaş Modu</h3>
+              <p>
+                Ön görüş konisinde beliren düşman filolarına karşı plazma toplarını ateşle,
+                kalkan enerjini ve aşırı ısınan hiper-itkini dengede tutarak 10 kalıntıyı topla.
+              </p>
+              <ul class="mode-list">
+                <li>3 düşman sınıfı: Interceptor, Orbiter, Dreadnought</li>
+                <li>5 bölmeli gövde kalkanı &amp; dokunulmazlık penceresi</li>
+                <li>Kombo çarpanı (×6) ve en iyi skor kaydı</li>
+                <li>Diyardan diyara artan zorluk ve hız ölçeği</li>
+              </ul>
+              <a href="./play.html?mode=combat&amp;autostart=1" class="btn btn-primary">Savaş Modunda Oyna →</a>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 5: MULTI-PLATFORM CONTROLS -->
+      <section class="section" id="kontroller">
+        <div class="container">
+          <div class="section-head reveal">
+            <span class="section-kicker">◈ KOKPİT SİSTEMLERİ</span>
+            <h2 class="section-title">Çoklu Platform Kontroller</h2>
+            <p class="section-desc">
+              Masaüstü klavye/fare, mobil ve tablet için sanal çoklu dokunmatik kokpit ile
+              uyumlu başlıklarda WebXR desteği tek çatı altında.
+            </p>
+          </div>
+
+          <div class="ctrl-tabs" role="tablist" aria-label="Platform Kontrolleri">
+            <button type="button" class="ctrl-tab active" data-ctrl-tab="desktop" role="tab" aria-selected="true">
+              Masaüstü (Klavye &amp; Fare)
+            </button>
+            <button type="button" class="ctrl-tab" data-ctrl-tab="touch" role="tab" aria-selected="false">
+              Dokunmatik (Mobil / Tablet)
+            </button>
+            <button type="button" class="ctrl-tab" data-ctrl-tab="webxr" role="tab" aria-selected="false">
+              WebXR (VR)
+            </button>
+          </div>
+
+          <div class="ctrl-panels reveal">
+            <div class="ctrl-panel active" data-ctrl-panel="desktop">
+              <div class="key-grid">
+                <div class="key-item"><span class="keycaps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Uçuş ve yönlendirme (veya Ok Tuşları)</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>E</kbd><kbd>C</kbd></span><span>Yüksel / Alçal</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>Shift</kbd></span><span>Hiper-İtki</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>Space</kbd><kbd>Sol Tık</kbd></span><span>Kozmik Tarama (Keşif) · Plazma Ateşi (Savaş)</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>Q</kbd><kbd>Sağ Tık</kbd></span><span>180° Hızlı Dönüş</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>G</kbd></span><span>ASTRAEA-IX Gemini Telsizini Aç / Kapat</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>1</kbd><kbd>2</kbd></span><span>Kaptan Protokolü Seçimi</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>P</kbd><kbd>Esc</kbd></span><span>Duraklat</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>M</kbd><kbd>R</kbd></span><span>Sesi Kapat / Yeniden Başlat</span></div>
+              </div>
+            </div>
+
+            <div class="ctrl-panel" data-ctrl-panel="touch">
+              <div class="cockpit-diagram">
+                <div class="cockpit-side">
+                  <div class="virtual-joystick" aria-hidden="true">
+                    <div class="joy-ring">
+                      <div class="joy-thumb"></div>
+                    </div>
+                  </div>
+                  <h4>Sol Alt Joystick</h4>
+                  <p>Dairesel ölü bölge (deadzone) kalibrasyonlu yönlendirme ve ileri/geri itki kontrolü.</p>
+                </div>
+                <div class="cockpit-side">
+                  <div class="virtual-buttons" aria-hidden="true">
+                    <span class="vbtn vbtn-accent">TARA / ATEŞ</span>
+                    <span class="vbtn vbtn-amber">İTKİ</span>
+                    <span class="vbtn">180°</span>
+                    <span class="vbtn">YÜKSEL</span>
+                    <span class="vbtn">ALÇAL</span>
+                  </div>
+                  <h4>Sağ Alt Kokpit Düğmeleri</h4>
+                  <p>Çoklu dokunmatik destekli aksiyon tuşları. Üst menüdeki gamepad simgesiyle istediğin an açıp kapatabilirsin.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="ctrl-panel" data-ctrl-panel="webxr">
+              <div class="webxr-card">
+                <div class="webxr-icon" aria-hidden="true">VR</div>
+                <div>
+                  <h4>xrblocks Tabanlı Doğrudan WebXR Hazırlığı</h4>
+                  <p>
+                    ASTRAEA, <code>xrblocks</code> ve <code>Three.js</code> altyapısıyla uyumlu başlıklar
+                    algılandığında başlangıç ekranında otomatik olarak <strong>XR MODUNA GEÇ</strong>
+                    düğmesini etkinleştirir. Yazılımsal WebGL (SwiftShader / llvmpipe) tespit edildiğinde
+                    kare hızını otomatik dengeleyen GPU fence-paced döngüsüne geçer.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 6: LOCAL SETUP & OPEN SOURCE -->
+      <section class="section section-alt" id="kurulum">
+        <div class="container">
+          <div class="section-head reveal">
+            <span class="section-kicker">◈ AÇIK KAYNAK &amp; GELİŞTİRİCİLER</span>
+            <h2 class="section-title">Yerel Kurulum (Canlı Gemini Telsizi ile)</h2>
+            <p class="section-desc">
+              Node.js 22+ ve kendi Gemini API anahtarınla tüm arka uç güvenlik korumalarını ve
+              canlı ASTRAEA-IX gemi bilincini kendi bilgisayarında çalıştırabilirsin.
+            </p>
+          </div>
+
+          <div class="setup-grid reveal">
+            <div class="code-card">
+              <div class="code-head">
+                <span>1 · Depoyu Klonla ve Bağımlılıkları Yükle</span>
+                <button type="button" class="copy-btn" data-copy="git clone https://github.com/imza464-cmyk/ASTRAEA.git && cd ASTRAEA && npm install">
+                  Kopyala
+                </button>
+              </div>
+              <pre><code>git clone https://github.com/imza464-cmyk/ASTRAEA.git
+cd ASTRAEA
+npm install</code></pre>
+            </div>
+
+            <div class="code-card">
+              <div class="code-head">
+                <span>2 · Gemini API Anahtarını Tanımla (.env)</span>
+                <button type="button" class="copy-btn" data-copy="GEMINI_API_KEY=your_gemini_api_key_here">
+                  Kopyala
+                </button>
+              </div>
+              <pre><code>cp .env.example .env
+# .env içine kendi anahtarını ekle:
+GEMINI_API_KEY=your_gemini_api_key_here</code></pre>
+            </div>
+
+            <div class="code-card">
+              <div class="code-head">
+                <span>3 · Geliştirme Sunucusu ve Testler</span>
+                <button type="button" class="copy-btn" data-copy="npm run dev">
+                  Kopyala
+                </button>
+              </div>
+              <pre><code>npm run dev          # http://localhost:3000
+npm run lint         # tsc --noEmit
+npm test             # 23/23 birim testi</code></pre>
+            </div>
+          </div>
+
+          <div class="tech-stack reveal">
+            <span>TypeScript</span>
+            <span>Three.js</span>
+            <span>Vite 8</span>
+            <span>WebXR (xrblocks)</span>
+            <span>Google GenAI</span>
+            <span>Express 5</span>
+            <span>GLSL Shaders</span>
+            <span>Node Test Runner</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <strong>ASTRAEA: KOZMİK ODİSE</strong>
+          <p>Samanyolu’nun dört sarmal kolunda 3D keşif ve macera.</p>
+        </div>
+        <div class="footer-links">
+          <a href="./play.html">Tarayıcıda Oyna</a>
+          <a href="#diyarlar">Yıldız Diyarları</a>
+          <a href="#odise">Kozmik Odise</a>
+          <a href="https://github.com/imza464-cmyk/ASTRAEA" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+        <div class="footer-copy">
+          © 2026 Mekserina · <a href="https://github.com/imza464-cmyk/ASTRAEA" target="_blank" rel="noopener noreferrer">imza464-cmyk/ASTRAEA</a>
+        </div>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/site/site.ts"></script>
   </body>
 </html>

@@ -234,6 +234,44 @@ canvas {
   pointer-events: none;
 }
 
+.title-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  pointer-events: none;
+}
+
+.site-return-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border: 1px solid rgba(126, 208, 242, 0.34);
+  background: rgba(8, 13, 24, 0.76);
+  color: rgba(238, 244, 252, 0.88);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  pointer-events: auto;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  backdrop-filter: blur(8px);
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.site-return-link:hover {
+  border-color: var(--cyan-accent);
+  color: var(--cyan-accent);
+  background: rgba(14, 25, 48, 0.92);
+  transform: translateY(-1px);
+}
+
+body:not([data-state='title']) .site-return-link {
+  display: none;
+}
+
 /* Poetic Cosmic Wonder Discovery Card (bottom-center in Exploration Mode) */
 .discovery-toast {
   position: fixed;

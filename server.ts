@@ -537,10 +537,16 @@ async function createApp(): Promise<express.Express> {
 
   if (isProd) {
     app.use(express.static(distDir));
+    app.get('/play', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'play.html'));
+    });
     app.get('/{*splat}', (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
+    app.get('/play', (_req: Request, res: Response) => {
+      res.redirect('/play.html');
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
