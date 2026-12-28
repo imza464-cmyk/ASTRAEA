@@ -102,6 +102,7 @@ import {
   type CombatAbilitiesState,
   type CombatLootKind,
 } from './combatSystem';
+import type { StarMapNode, StarMapSnapshot } from './starMapView';
 import { SoundEngine } from './soundEngine';
 import {
   AttackTokenPool,
@@ -413,6 +414,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
   private warpSpeedLines!: WarpSpeedLinesRig;
   private combatAbilities: CombatAbilitiesState = createCombatAbilitiesState();
   private lockedEnemyId: number | null = null;
+  private lockedMapNodeId: string | null = null;
   private readonly shockwaves: ShockwaveRingEntity[] = [];
   private readonly combatLoot: CombatLootEntity[] = [];
   private overdriveBoltMat!: THREE.MeshBasicMaterial;
@@ -651,6 +653,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
       },
       onSkipTutorial: () => this.completeTutorial(false),
       onDownloadMissionCard: () => this.handleDownloadMissionCard(),
+      onOpenStarMap: () => this.handleToggleStarMap(true),
+      onSelectMapWaypoint: (node) => this.handleSelectMapWaypoint(node),
     });
     setApiBaseUrl(this.settings.apiBaseUrl);
     this.applySettingsToSystems();
@@ -1902,6 +1906,11 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
     if (this.input.consumeJustPressed('KeyM')) {
       this.handleToggleMute();
+    }
+
+    if (this.state.phase === 'playing' && this.input.consumeJustPressed('Tab')) {
+      this.handleToggleStarMap();
+      return;
     }
 
     if (this.state.phase === 'title') {
@@ -3466,6 +3475,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       for (const planet of activeSolar.planetBodies) {
         this.radarBlips.push({
           dx: planet.position.x - this.shipPos.x,
+          dy: planet.position.y - this.shipPos.y,
           dz: planet.position.z - this.shipPos.z,
           kind: 'planet',
           color: planet.colorCss,
@@ -3477,6 +3487,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     for (const portal of this.realmPortals) {
       this.radarBlips.push({
         dx: portal.position.x - this.shipPos.x,
+        dy: portal.position.y - this.shipPos.y,
         dz: portal.position.z - this.shipPos.z,
         kind: 'gate',
         color:
@@ -3490,6 +3501,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       if (w.discovered) continue;
       this.radarBlips.push({
         dx: w.position.x - this.shipPos.x,
+        dy: w.position.y - this.shipPos.y,
         dz: w.position.z - this.shipPos.z,
         kind: 'wonder',
         color: hexToCss(w.def.colorHex),
@@ -3500,6 +3512,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       if (r.collected) continue;
       this.radarBlips.push({
         dx: r.rig.group.position.x - this.shipPos.x,
+        dy: r.rig.group.position.y - this.shipPos.y,
         dz: r.rig.group.position.z - this.shipPos.z,
         kind: 'relic',
       });
@@ -3509,6 +3522,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       if (e.phase === 'ko') continue;
       this.radarBlips.push({
         dx: e.rig.group.position.x - this.shipPos.x,
+        dy: e.rig.group.position.y - this.shipPos.y,
         dz: e.rig.group.position.z - this.shipPos.z,
         kind: e.isBoss ? 'boss' : 'enemy',
         color: e.isBoss && e.bossDef ? hexToCss(e.bossDef.accentHex) : undefined,
@@ -3518,6 +3532,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     if (this.aiSignalBeacon && !this.aiSignalBeacon.captured) {
       this.radarBlips.push({
         dx: this.aiSignalBeacon.position.x - this.shipPos.x,
+        dy: this.aiSignalBeacon.position.y - this.shipPos.y,
         dz: this.aiSignalBeacon.position.z - this.shipPos.z,
         kind: 'ai_signal',
         color: '#38f2d4',
@@ -3525,6 +3540,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     } else if (this.aiWaypointPos) {
       this.radarBlips.push({
         dx: this.aiWaypointPos.x - this.shipPos.x,
+        dy: this.aiWaypointPos.y - this.shipPos.y,
         dz: this.aiWaypointPos.z - this.shipPos.z,
         kind: 'waypoint',
         color: '#f5a623',
@@ -3532,6 +3548,106 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     this.hud.drawRadar(this.radarBlips, this.shipYaw);
+  }
+
+  private handleToggleStarMap(forceOpen?: boolean): void {
+    const next = typeof forceOpen === 'boolean' ? forceOpen : !this.hud.isStarMapOpen();
+    this.input.clearAll();
+    if (next) {
+      this.hud.updateStarMap(this.buildStarMapSnapshot());
+    }
+    this.hud.setStarMapOpen(next);
+  }
+
+  private handleSelectMapWaypoint(node: StarMapNode | null): void {
+    if (!node) {
+      this.lockedMapNodeId = null;
+      this.aiWaypointPos = null;
+      this.aiWaypointLabel = '';
+      this.hud.updateAiWaypointHud(null, null);
+      this.hud.updateStarMap(this.buildStarMapSnapshot());
+      return;
+    }
+    this.lockedMapNodeId = node.id;
+    this.aiWaypointPos = new THREE.Vector3(node.x, node.y, node.z);
+    this.aiWaypointLabel = `ROTA: ${node.name}`;
+    const dist = Math.round(this.shipPos.distanceTo(this.aiWaypointPos));
+    const wpKind = node.kind === 'planet' ? 'planet' : node.kind === 'gate' ? 'portal' : 'signal';
+    this.hud.updateAiWaypointHud(this.aiWaypointLabel, wpKind, dist);
+    this.hud.showBanner(`◈ ROTA KİLİTLENDİ: ${node.name} (${dist}m)`, 2400);
+    this.sound.playDiscoveryChime();
+    this.hud.updateStarMap(this.buildStarMapSnapshot());
+  }
+
+  private buildStarMapSnapshot(): StarMapSnapshot {
+    const cfg = getRealmConfig(this.state.realm);
+    const activeSolar = this.solarSystems[this.state.realm];
+    const visitedInRealm = this.odyssey.visitedPlanetsByRealm[this.state.realm] ?? [];
+    const nodes: StarMapNode[] = [];
+
+    if (activeSolar) {
+      for (const planet of activeSolar.planetBodies) {
+        nodes.push({
+          id: `planet:${planet.name}`,
+          name: planet.name,
+          kind: 'planet',
+          x: planet.position.x,
+          y: planet.position.y,
+          z: planet.position.z,
+          radius: planet.radius,
+          colorCss: planet.colorCss,
+          visited: visitedInRealm.includes(planet.name),
+          subtitle: visitedInRealm.includes(planet.name) ? 'Yörünge Keşfedildi' : 'Keşfedilmemiş Gezegen',
+        });
+      }
+    }
+
+    for (const portal of this.realmPortals) {
+      nodes.push({
+        id: `gate:${portal.targetRealm}`,
+        name: portal.label,
+        kind: 'gate',
+        x: portal.position.x,
+        y: portal.position.y,
+        z: portal.position.z,
+        radius: 60,
+        colorCss: portal.colorCss,
+        visited: false,
+        subtitle: portal.targetRealm === 'ascent' ? 'Zafer Geçidi' : 'Diyar Yıldız Geçidi',
+      });
+    }
+
+    for (const w of this.wonders) {
+      if (w.discovered) continue;
+      nodes.push({
+        id: `wonder:${w.def.key}`,
+        name: w.def.name,
+        kind: 'wonder',
+        x: w.position.x,
+        y: w.position.y,
+        z: w.position.z,
+        radius: 40,
+        colorCss: hexToCss(w.def.colorHex),
+        visited: false,
+        subtitle: 'Kozmik Anıt',
+      });
+    }
+
+    const sunDir = activeSolar?.sunDirection ?? new THREE.Vector3(0.5, 0.2, -0.8);
+    return {
+      realm: this.state.realm,
+      realmTitle: cfg.name,
+      realmAccent: hexToCss(cfg.accentHex),
+      shipX: this.shipPos.x,
+      shipY: this.shipPos.y,
+      shipZ: this.shipPos.z,
+      shipYaw: this.shipYaw,
+      sunX: sunDir.x * 2400,
+      sunY: sunDir.y * 2400,
+      sunZ: sunDir.z * 2400,
+      nodes,
+      lockedNodeId: this.lockedMapNodeId,
+    };
   }
 
   private async checkGeminiBackendStatus(): Promise<void> {

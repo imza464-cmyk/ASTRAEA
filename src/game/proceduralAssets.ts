@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { CosmicWonderStyle, EnemyArchetype, RealmId } from './spaceRules';
 import type { ShipSkinDef } from './hangarSystem';
+import {
+  HIPPARCOS_BRIGHT_STARS,
+  equatorialToCartesian,
+  magnitudeToStarSize,
+  spectralClassToRgb,
+} from './starCatalog';
 
 export interface PlayerShipRig {
   group: THREE.Group;
@@ -471,7 +477,24 @@ export function createStarfieldPoints(count = 6800): THREE.Points {
     return (seed - 1) / 2147483646;
   };
 
-  for (let i = 0; i < count; i++) {
+  const catalogCount = Math.min(count, HIPPARCOS_BRIGHT_STARS.length);
+  for (let i = 0; i < catalogCount; i++) {
+    const star = HIPPARCOS_BRIGHT_STARS[i];
+    const pos = equatorialToCartesian(star.raHours, star.decDeg, 5400);
+    positions[i * 3] = pos.x;
+    positions[i * 3 + 1] = pos.y;
+    positions[i * 3 + 2] = pos.z;
+
+    const rgb = spectralClassToRgb(star.spectral);
+    colors[i * 3] = rgb.r;
+    colors[i * 3 + 1] = rgb.g;
+    colors[i * 3 + 2] = rgb.b;
+
+    sizes[i] = magnitudeToStarSize(star.mag);
+    phases[i] = i * 0.73;
+  }
+
+  for (let i = catalogCount; i < count; i++) {
     const inMilkyWayBand = i % 100 < 56;
     if (inMilkyWayBand) {
       const az = rand() * Math.PI * 2;

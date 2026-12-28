@@ -106,6 +106,7 @@ export class InputHub {
     }
     if (
       code === 'Space' ||
+      code === 'Tab' ||
       code === 'ArrowUp' ||
       code === 'ArrowDown' ||
       code === 'ArrowLeft' ||

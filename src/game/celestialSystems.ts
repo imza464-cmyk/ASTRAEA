@@ -579,20 +579,32 @@ function createAtmosphereHaloMaterial(
       varying vec3 vWorldPos;
 
       void main() {
-        vec3 N = normalize(vWorldNormal);
-        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 N = vWorldNormal / max(length(vWorldNormal), 0.0001);
+        vec3 viewVec = cameraPosition - vWorldPos;
+        vec3 V = viewVec / max(length(viewVec), 0.0001);
         vec3 L = normalize(uSunDir);
 
-        // BackSide sphere: abs(dot(N, V)) is 0 at outer halo edge and ~0.46 at planet horizon.
-        // Fade smoothly to 0 at outer boundary so atmosphere blooms organically into deep space.
-        float ndotv = abs(dot(N, V));
-        float halo = pow(smoothstep(0.0, 0.56, ndotv), 2.5);
-        float sunMask = smoothstep(-0.30, 0.48, dot(N, L));
-        float twilight = exp(-pow((dot(N, L) + 0.03) * 5.0, 2.0));
-        vec3 col = mix(uColor, vec3(1.0, 0.56, 0.26), twilight * 0.35);
+        // Physically inspired Rayleigh + Henyey-Greenstein Mie atmospheric scattering
+        float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+        float ndotl = dot(N, L);
+        float halo = pow(smoothstep(0.0, 0.58, ndotv), 2.35);
 
-        float alpha = halo * (0.06 + 0.94 * sunMask) * uIntensity * 0.62;
-        gl_FragColor = vec4(col * 1.15, alpha);
+        // True geometric umbra extinction on the night hemisphere
+        float sunMask = smoothstep(-0.24, 0.42, ndotl);
+        float twilight = exp(-pow((ndotl + 0.02) * 5.2, 2.0));
+
+        // Henyey-Greenstein Mie forward-scattering glare around the sunlit limb
+        float cosTheta = clamp(dot(-V, L), -1.0, 1.0);
+        float g = 0.72;
+        float denom = max(0.05, 1.0 + g * g - 2.0 * g * cosTheta);
+        float mie = (1.0 - g * g) / (4.0 * 3.14159 * pow(denom, 1.5));
+        float mieGlow = clamp(mie * 0.42, 0.0, 1.35) * smoothstep(-0.12, 0.55, ndotl);
+
+        vec3 rayleighCol = mix(uColor, vec3(1.0, 0.48, 0.20), twilight * 0.48);
+        vec3 finalCol = rayleighCol * (1.05 + mieGlow * 0.35) + vec3(1.0, 0.90, 0.72) * mieGlow * 0.48;
+
+        float alpha = clamp(halo * (0.04 + 0.96 * sunMask) * uIntensity * 0.68, 0.0, 0.92);
+        gl_FragColor = vec4(finalCol, alpha);
       }
     `,
   });
@@ -968,6 +980,39 @@ function createRadiantSun(
   glowSprite.scale.set(radius * 6.4, radius * 6.4, 1);
   group.add(glowSprite);
   disposables.push(glowMat);
+
+  // Subtle horizontal anamorphic optical lens flare streak (NASA Eyes / SpaceEngine look)
+  const flareCanvas = document.createElement('canvas');
+  flareCanvas.width = 512;
+  flareCanvas.height = 64;
+  const fCtx = flareCanvas.getContext('2d');
+  if (fCtx) {
+    const grad = fCtx.createLinearGradient(0, 32, 512, 32);
+    grad.addColorStop(0.0, 'rgba(120, 210, 255, 0)');
+    grad.addColorStop(0.28, 'rgba(130, 215, 255, 0.14)');
+    grad.addColorStop(0.46, 'rgba(255, 232, 185, 0.55)');
+    grad.addColorStop(0.5, 'rgba(255, 252, 240, 0.92)');
+    grad.addColorStop(0.54, 'rgba(255, 232, 185, 0.55)');
+    grad.addColorStop(0.72, 'rgba(130, 215, 255, 0.14)');
+    grad.addColorStop(1.0, 'rgba(120, 210, 255, 0)');
+    fCtx.fillStyle = grad;
+    fCtx.fillRect(0, 22, 512, 20);
+  }
+  const flareTex = new THREE.CanvasTexture(flareCanvas);
+  flareTex.colorSpace = THREE.SRGBColorSpace;
+  textures.push(flareTex);
+  const flareMat = new THREE.SpriteMaterial({
+    map: flareTex,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const flareSprite = new THREE.Sprite(flareMat);
+  flareSprite.scale.set(radius * 12.5, radius * 1.1, 1);
+  group.add(flareSprite);
+  disposables.push(flareMat);
 
   return group;
 }

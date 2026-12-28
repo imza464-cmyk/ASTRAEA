@@ -29,6 +29,11 @@ import {
   type UpgradeId,
 } from './hangarSystem';
 import type { CombatAbilitiesState } from './combatSystem';
+import {
+  StarMapController,
+  type StarMapNode,
+  type StarMapSnapshot,
+} from './starMapView';
 
 import {
   getOdysseyBranchDef,
@@ -74,10 +79,13 @@ export interface HudCallbacks {
   onPostBeacon?: (message: string) => void;
   onSkipTutorial?: () => void;
   onDownloadMissionCard?: () => void;
+  onOpenStarMap?: () => void;
+  onSelectMapWaypoint?: (node: StarMapNode | null) => void;
 }
 
 export interface RadarBlip {
   dx: number;
+  dy?: number;
   dz: number;
   kind: 'relic' | 'enemy' | 'gate' | 'wonder' | 'planet' | 'ai_signal' | 'waypoint' | 'boss';
   color?: string;
@@ -235,6 +243,9 @@ export class HudController {
   private abilityEmpEl!: HTMLElement;
   private abilityRollEl!: HTMLElement;
   private abilityOverdriveEl!: HTMLElement;
+  private starMapModalEl!: HTMLElement;
+  private starMapController!: StarMapController;
+  private starMapOpen = false;
   private bossFillEl!: HTMLElement;
   private bossHpTextEl!: HTMLElement;
   private photoBarEl!: HTMLElement;
@@ -469,6 +480,7 @@ export class HudController {
           <button type="button" class="hud-icon-btn" data-btn-pause="true" aria-label="Duraklat" title="Duraklat [P]" tabindex="-1">${ICON_PAUSE}</button>
 
           <div class="hud-menu-popover hidden" data-hud-menu-popover="true" role="menu" aria-label="Gemi Sistemleri Menüsü">
+            <button type="button" class="hud-menu-item" data-btn-starmap="true" role="menuitem" tabindex="-1">${ICON_GLOBE}<span>3B Yıldız Haritası</span><em>Tab</em></button>
             <button type="button" class="hud-menu-item" data-btn-hangar="true" role="menuitem" tabindex="-1">${ICON_HANGAR}<span>ASTRAEA Hangarı</span></button>
             <button type="button" class="hud-menu-item" data-btn-network="true" role="menuitem" tabindex="-1">${ICON_GLOBE}<span>Galaktik Ağ &amp; Skor</span></button>
             <button type="button" class="hud-menu-item" data-btn-codex="true" role="menuitem" tabindex="-1">${ICON_CODEX}<span>Galaktik Kodeks</span></button>
@@ -788,6 +800,31 @@ export class HudController {
         </div>
       </div>
 
+      <!-- INTERACTIVE 3D STAR & GALAXY MAP MODAL -->
+      <div class="modal-backdrop hidden" data-modal-starmap="true" role="dialog" aria-modal="true" aria-label="3B Yıldız ve Galaksi Haritası">
+        <div class="modal-card panel-modal-card starmap-modal-card">
+          <div class="panel-modal-head">
+            <div>
+              <span class="modal-kicker">GERÇEK ZAMANLI SEYİR HARİTASI · HIPPARCOS &amp; SAMANYOLU</span>
+              <h2 class="modal-title">3B YILDIZ HARİTASI</h2>
+            </div>
+            <button type="button" class="ai-comms-close" data-close-starmap="true" aria-label="Haritayı Kapat">${ICON_CLOSE}</button>
+          </div>
+          <div class="codex-tabs" role="tablist">
+            <button type="button" class="seg-btn active" data-starmap-tab="system" role="tab">SİSTEM HARİTASI (3B)</button>
+            <button type="button" class="seg-btn" data-starmap-tab="galaxy" role="tab">SAMANYOLU GALAKSİ</button>
+          </div>
+          <div class="starmap-canvas-wrap">
+            <canvas class="starmap-canvas" width="720" height="400" data-starmap-canvas="true"></canvas>
+          </div>
+          <div class="starmap-info-bar" data-starmap-info="true">Sürükle: 3B Döndür · Tekerlek: Yakınlaştır · Gezegene Tıkla: Rota Kilitle</div>
+          <div class="panel-modal-footer">
+            <button type="button" class="btn-secondary" data-starmap-clear="true">ROTAYI TEMİZLE</button>
+            <button type="button" class="btn-primary" data-close-starmap="true">KAPAT [TAB]</button>
+          </div>
+        </div>
+      </div>
+
       <!-- GALACTIC CODEX & ACHIEVEMENTS MODAL -->
       <div class="modal-backdrop hidden" data-modal-codex="true" role="dialog" aria-modal="true" aria-label="Galaktik Kodeks ve Başarımlar">
         <div class="modal-card panel-modal-card codex-modal-card">
@@ -945,6 +982,31 @@ export class HudController {
     this.abilityEmpEl = this.root.querySelector('[data-ability-emp]')!;
     this.abilityRollEl = this.root.querySelector('[data-ability-roll]')!;
     this.abilityOverdriveEl = this.root.querySelector('[data-ability-overdrive]')!;
+    this.starMapModalEl = this.root.querySelector('[data-modal-starmap]')!;
+    const starMapCanvas = this.root.querySelector<HTMLCanvasElement>('[data-starmap-canvas]')!;
+    const starMapInfo = this.root.querySelector<HTMLElement>('[data-starmap-info]')!;
+    this.starMapController = new StarMapController(starMapCanvas, starMapInfo, (node) => {
+      this.callbacks.onSelectMapWaypoint?.(node);
+    });
+    this.root.querySelector('[data-btn-starmap]')?.addEventListener('click', () => {
+      this.setHudMenuOpen(false);
+      this.callbacks.onOpenStarMap?.();
+    });
+    this.root.querySelectorAll('[data-close-starmap]').forEach((el) => {
+      el.addEventListener('click', () => this.setStarMapOpen(false));
+    });
+    this.root.querySelector('[data-starmap-clear]')?.addEventListener('click', () => {
+      this.callbacks.onSelectMapWaypoint?.(null);
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-starmap-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.starmapTab === 'galaxy' ? 'galaxy' : 'system';
+        this.starMapController.setMode(mode);
+        this.root.querySelectorAll<HTMLButtonElement>('[data-starmap-tab]').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+      });
+    });
     this.bossFillEl = this.root.querySelector('[data-boss-fill]')!;
     this.bossHpTextEl = this.root.querySelector('[data-boss-hp-text]')!;
     this.photoBarEl = this.root.querySelector('[data-photo-bar]')!;
@@ -1934,22 +1996,38 @@ export class HudController {
     const ctx = this.radarCtx;
     const size = 112;
     const cx = size / 2;
-    const cy = size / 2;
-    const radius = 50;
+    const cy = size / 2 + 4;
+    const radius = 48;
+    const tiltY = 0.56;
     const range = 1350;
 
     ctx.clearRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(56, 217, 245, 0.22)';
+    // 3D perspective tilted holographic radar disc (Elite Dangerous style)
+    ctx.strokeStyle = 'rgba(56, 217, 245, 0.24)';
     ctx.lineWidth = 1;
+    for (const frac of [0.34, 0.67, 0.98]) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, radius * frac, radius * frac * tiltY, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Forward sensor FOV cone
+    ctx.fillStyle = 'rgba(56, 217, 245, 0.08)';
     ctx.beginPath();
-    ctx.arc(cx, cy, radius * 0.34, 0, Math.PI * 2);
-    ctx.arc(cx, cy, radius * 0.67, 0, Math.PI * 2);
-    ctx.arc(cx, cy, radius * 0.96, 0, Math.PI * 2);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx - radius * 0.52, cy - radius * 0.85 * tiltY);
+    ctx.lineTo(cx + radius * 0.52, cy - radius * 0.85 * tiltY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crosshair axes on tilted plane
+    ctx.strokeStyle = 'rgba(56, 217, 245, 0.18)';
+    ctx.beginPath();
     ctx.moveTo(cx - radius, cy);
     ctx.lineTo(cx + radius, cy);
-    ctx.moveTo(cx, cy - radius);
-    ctx.lineTo(cx, cy + radius);
+    ctx.moveTo(cx, cy - radius * tiltY);
+    ctx.lineTo(cx, cy + radius * tiltY);
     ctx.stroke();
 
     const cos = Math.cos(yawRad);
@@ -1960,17 +2038,33 @@ export class HudController {
       const localZ = blip.dx * sin + blip.dz * cos;
 
       let rx = (localX / range) * radius;
-      let ry = (localZ / range) * radius;
-      const dist = Math.hypot(rx, ry);
+      let rz = (localZ / range) * radius;
+      const dist = Math.hypot(rx, rz);
       const clampR = blip.kind === 'planet' ? radius - 6.5 : radius - 5;
       if (dist > clampR) {
         const s = clampR / dist;
         rx *= s;
-        ry *= s;
+        rz *= s;
       }
 
-      const px = cx + rx;
-      const py = cy + ry;
+      const baseX = cx + rx;
+      const baseY = cy + rz * tiltY;
+      const elevOffset = Math.max(-18, Math.min(18, ((blip.dy ?? 0) / 360) * 16));
+      const px = baseX;
+      const py = baseY - elevOffset;
+
+      // Vertical elevation stalk connecting blip to the 3D radar plane
+      if (Math.abs(elevOffset) > 1.5 && blip.kind !== 'planet') {
+        ctx.strokeStyle =
+          blip.kind === 'enemy' || blip.kind === 'boss'
+            ? 'rgba(255, 92, 118, 0.55)'
+            : 'rgba(110, 224, 255, 0.42)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(baseX, baseY);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+      }
 
       if (blip.kind === 'planet') {
         const pr = Math.max(
@@ -2154,9 +2248,29 @@ export class HudController {
     this.networkModalEl.classList.toggle('hidden', !open);
   }
 
+  isStarMapOpen(): boolean {
+    return this.starMapOpen;
+  }
+
+  setStarMapOpen(open: boolean): void {
+    this.starMapOpen = open;
+    this.starMapModalEl.classList.toggle('hidden', !open);
+    if (open) {
+      this.setHudMenuOpen(false);
+    }
+  }
+
+  updateStarMap(snapshot: StarMapSnapshot): void {
+    this.starMapController.updateSnapshot(snapshot);
+  }
+
   closeActiveOverlay(): boolean {
     if (this.hudMenuOpen) {
       this.setHudMenuOpen(false);
+      return true;
+    }
+    if (this.starMapOpen) {
+      this.setStarMapOpen(false);
       return true;
     }
     if (this.settingsOpen || this.codexOpen || this.hangarOpen || this.networkOpen) {
@@ -2394,6 +2508,7 @@ export class HudController {
   isAnyOverlayOpen(): boolean {
     return (
       this.hudMenuOpen ||
+      this.starMapOpen ||
       this.settingsOpen ||
       this.codexOpen ||
       this.hangarOpen ||
