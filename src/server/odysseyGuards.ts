@@ -1,3 +1,12 @@
+import {
+  ODYSSEY_BRANCHES,
+  ODYSSEY_CHAPTERS,
+  ODYSSEY_CHOICE_PROMPTS,
+  type OdysseyBranchId,
+} from '../game/odysseyStory.ts';
+import { ALL_PLANET_CODEX } from '../game/saveSystem.ts';
+import { REALM_CONFIGS, REALM_WONDERS } from '../game/spaceRules.ts';
+
 export function clampInt(
   value: unknown,
   min: number,
@@ -253,6 +262,167 @@ export function buildNarrationCacheKey(parts: {
   ]
     .map((p) => p.trim().toLowerCase())
     .join('|');
+}
+
+export type CanonicalNarrationEventType =
+  | 'chapter_start'
+  | 'planet_orbit'
+  | 'wonder_discovered'
+  | 'realm_jump'
+  | 'realm_arrival'
+  | 'chapter_complete'
+  | 'choice_made'
+  | 'odyssey_finale'
+  | 'odyssey_complete';
+
+export interface CanonicalNarrationRequest {
+  eventType: CanonicalNarrationEventType;
+  chapterNumber: number;
+  chapterTitle: string;
+  realmName: string;
+  realmSubtitle: string;
+  targetName: string;
+  targetKind: string;
+  choiceTaken: string;
+  branch: OdysseyBranchId;
+  branchTitle: string;
+  mode: 'explore' | 'combat';
+  cacheKey: string;
+}
+
+const VALID_NARRATION_EVENTS = new Set<CanonicalNarrationEventType>([
+  'chapter_start',
+  'planet_orbit',
+  'wonder_discovered',
+  'realm_jump',
+  'realm_arrival',
+  'chapter_complete',
+  'choice_made',
+  'odyssey_finale',
+  'odyssey_complete',
+]);
+
+function normalizeLookupKey(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[İIı]/g, 'i')
+    .toLocaleLowerCase('tr-TR')
+    .replace(/\u0307/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+const CANONICAL_REALM_BY_KEY = new Map<string, (typeof REALM_CONFIGS)[number]>();
+for (const realm of REALM_CONFIGS) {
+  CANONICAL_REALM_BY_KEY.set(normalizeLookupKey(realm.id), realm);
+  CANONICAL_REALM_BY_KEY.set(normalizeLookupKey(realm.name), realm);
+}
+
+const CANONICAL_TARGET_BY_KEY = new Map<string, { name: string; kind: string }>();
+for (const planet of ALL_PLANET_CODEX) {
+  CANONICAL_TARGET_BY_KEY.set(normalizeLookupKey(planet.name), {
+    name: planet.name,
+    kind: planet.kindLabel,
+  });
+}
+for (const wonders of Object.values(REALM_WONDERS)) {
+  for (const wonder of wonders) {
+    CANONICAL_TARGET_BY_KEY.set(normalizeLookupKey(wonder.name), {
+      name: wonder.name,
+      kind: 'Kadim Kozmik Anıt',
+    });
+    CANONICAL_TARGET_BY_KEY.set(normalizeLookupKey(wonder.key), {
+      name: wonder.name,
+      kind: 'Kadim Kozmik Anıt',
+    });
+  }
+}
+
+const CANONICAL_CHOICE_BY_KEY = new Map<string, string>();
+for (const prompt of Object.values(ODYSSEY_CHOICE_PROMPTS)) {
+  for (const option of prompt.options) {
+    CANONICAL_CHOICE_BY_KEY.set(normalizeLookupKey(option.id), option.narrativeSummary);
+    CANONICAL_CHOICE_BY_KEY.set(normalizeLookupKey(option.title), option.narrativeSummary);
+    CANONICAL_CHOICE_BY_KEY.set(
+      normalizeLookupKey(option.narrativeSummary),
+      option.narrativeSummary,
+    );
+  }
+}
+
+/**
+ * Resolves and canonicalizes a `/api/odyssey/narrate` payload strictly against
+ * server-owned story/planet/wonder/choice tables so untrusted client fields
+ * cannot poison shared cache entries or inject arbitrary text into cached prompts.
+ */
+export function resolveCanonicalNarrationRequest(raw: {
+  eventType?: unknown;
+  chapterNumber?: unknown;
+  realmName?: unknown;
+  targetName?: unknown;
+  choiceTaken?: unknown;
+  branch?: unknown;
+  stats?: { mode?: unknown } | null;
+}): CanonicalNarrationRequest {
+  const rawEvent = sanitizeShortText(raw.eventType, 40).toLowerCase() as CanonicalNarrationEventType;
+  const eventType: CanonicalNarrationEventType = VALID_NARRATION_EVENTS.has(rawEvent)
+    ? rawEvent
+    : 'chapter_start';
+
+  const chapterNumber = clampInt(raw.chapterNumber, 1, 5, 1);
+  const chapterDef =
+    ODYSSEY_CHAPTERS.find((c) => c.number === chapterNumber) ?? ODYSSEY_CHAPTERS[0];
+
+  const rawRealm = sanitizeShortText(raw.realmName, 60);
+  const realmCfg =
+    CANONICAL_REALM_BY_KEY.get(normalizeLookupKey(rawRealm)) ??
+    CANONICAL_REALM_BY_KEY.get(normalizeLookupKey(chapterDef.realmHint)) ??
+    REALM_CONFIGS[0];
+
+  const rawTarget = sanitizeShortText(raw.targetName, 80);
+  const canonicalTarget = rawTarget
+    ? CANONICAL_TARGET_BY_KEY.get(normalizeLookupKey(rawTarget))
+    : undefined;
+
+  const rawChoice = sanitizeShortText(raw.choiceTaken, 160);
+  const canonicalChoice = rawChoice
+    ? CANONICAL_CHOICE_BY_KEY.get(normalizeLookupKey(rawChoice)) ?? ''
+    : '';
+
+  const rawBranch = sanitizeShortText(raw.branch, 24).toLowerCase() as OdysseyBranchId;
+  const branch: OdysseyBranchId =
+    rawBranch && rawBranch in ODYSSEY_BRANCHES ? rawBranch : 'undecided';
+  const branchDef = ODYSSEY_BRANCHES[branch];
+
+  const mode: 'explore' | 'combat' =
+    sanitizeShortText(raw.stats?.mode, 20).toLowerCase() === 'combat' ? 'combat' : 'explore';
+
+  const targetName = canonicalTarget?.name ?? '';
+  const targetKind = canonicalTarget?.kind ?? '';
+
+  const cacheKey = buildNarrationCacheKey({
+    eventType,
+    chapterNumber: chapterDef.number,
+    realmName: realmCfg.name,
+    targetName,
+    choiceTaken: canonicalChoice,
+    branch,
+    mode,
+  });
+
+  return {
+    eventType,
+    chapterNumber: chapterDef.number,
+    chapterTitle: chapterDef.title,
+    realmName: realmCfg.name,
+    realmSubtitle: realmCfg.subtitle,
+    targetName,
+    targetKind,
+    choiceTaken: canonicalChoice,
+    branch,
+    branchTitle: branchDef.title,
+    mode,
+    cacheKey,
+  };
 }
 
 export type CommsDirectiveAction =

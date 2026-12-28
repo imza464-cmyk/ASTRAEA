@@ -512,8 +512,87 @@ body:not([data-state='title']) .site-return-link {
   top: 18px;
   right: 20px;
   display: flex;
+  align-items: center;
   gap: 8px;
   pointer-events: auto;
+  z-index: 42;
+}
+
+.hud-menu-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 224px;
+  padding: 6px;
+  background-color: rgba(7, 13, 26, 0.96);
+  border: 1px solid rgba(56, 217, 245, 0.42);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 60;
+}
+
+.hud-menu-item {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--starlight);
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.hud-menu-item svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--cyan-accent);
+}
+
+.hud-menu-item span {
+  flex: 1 1 auto;
+}
+
+.hud-menu-item em {
+  font-style: normal;
+  font-size: 0.64rem;
+  color: var(--muted-slate);
+  padding: 1px 5px;
+  border: 1px solid rgba(148, 168, 196, 0.28);
+}
+
+.hud-menu-item:hover {
+  background-color: rgba(56, 217, 245, 0.14);
+  border-color: rgba(56, 217, 245, 0.36);
+  color: #ffffff;
+}
+
+.hud-menu-item-danger svg {
+  color: var(--amber-accent);
+}
+
+.hud-menu-item-danger:hover {
+  background-color: rgba(245, 166, 35, 0.14);
+  border-color: rgba(245, 166, 35, 0.42);
+}
+
+.hud-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background-color: rgba(148, 168, 196, 0.2);
 }
 
 .hud-icon-btn {
@@ -1074,13 +1153,13 @@ body:not([data-state='title']) .site-return-link {
   }
 
   .playing-hud.touch-active .hud-radar-wrap {
-    top: 216px;
+    top: 256px;
     left: 10px;
   }
 
   .playing-hud.touch-active .hud-radar-canvas {
-    width: 70px;
-    height: 70px;
+    width: 68px;
+    height: 68px;
   }
 
   .playing-hud.touch-active .hud-radar-caption {
@@ -1132,9 +1211,20 @@ body:not([data-state='title']) .site-return-link {
   }
 
   .playing-hud.touch-active .discovery-toast {
-    bottom: 162px;
-    max-width: 92vw;
-    padding: 10px 14px;
+    bottom: 164px;
+    max-width: 88vw;
+    padding: 8px 12px;
+    font-size: 0.78rem;
+  }
+
+  .playing-hud.touch-active .discovery-toast .discovery-title {
+    font-size: 0.9rem;
+  }
+
+  .playing-hud.touch-active .discovery-toast .discovery-lore,
+  .playing-hud.touch-active .discovery-toast .discovery-note {
+    font-size: 0.72rem;
+    line-height: 1.35;
   }
 
   .modal-stats {
@@ -1890,7 +1980,7 @@ body:not([data-state='title']) .site-return-link {
   }
 
   .hud-top-center {
-    top: 86px;
+    top: 108px;
     gap: 16px;
     padding: 7px 18px;
   }
@@ -1905,14 +1995,14 @@ body:not([data-state='title']) .site-return-link {
   }
 
   .hud-odyssey-strip {
-    top: 152px;
+    top: 170px;
     left: 12px;
     width: 232px;
     padding: 8px 11px;
   }
 
   .hud-banner {
-    top: 152px;
+    top: 170px;
     font-size: 0.82rem;
     padding: 7px 15px;
   }
@@ -1977,7 +2067,7 @@ body:not([data-state='title']) .site-return-link {
 
 @media (max-width: 860px) {
   .hud-odyssey-strip {
-    top: 146px;
+    top: 168px;
     left: 50%;
     transform: translateX(-50%);
     width: min(350px, calc(100vw - 24px));
@@ -1989,7 +2079,7 @@ body:not([data-state='title']) .site-return-link {
   }
 
   .hud-banner {
-    top: 214px;
+    top: 234px;
   }
 }
 
@@ -2025,14 +2115,14 @@ body:not([data-state='title']) .site-return-link {
   }
 
   .hud-top-center {
-    top: 82px;
+    top: 94px;
     gap: 10px;
     padding: 6px 11px;
   }
 
   .hud-odyssey-strip {
     display: block;
-    top: 136px;
+    top: 166px;
     left: 50%;
     transform: translateX(-50%);
     width: min(326px, calc(100vw - 20px));
@@ -2768,7 +2858,8 @@ body[data-photo='on'] .achievement-toast {
 
 .tutorial-card {
   position: fixed;
-  left: 18px;
+  right: 20px;
+  left: auto;
   bottom: 22px;
   z-index: 28;
   width: min(268px, 76vw);
@@ -2778,6 +2869,12 @@ body[data-photo='on'] .achievement-toast {
   border-left: 3px solid var(--cyan-accent);
   clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
   pointer-events: auto;
+  transition: opacity 160ms ease;
+}
+
+.playing-hud.comms-open .tutorial-card {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .tutorial-head {

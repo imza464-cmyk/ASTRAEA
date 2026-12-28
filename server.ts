@@ -7,10 +7,10 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   BoundedTtlCache,
   SlidingWindowRateLimiter,
-  buildNarrationCacheKey,
   clampInt,
   isAllowedSameOriginRequest,
   isTransientOverloadError,
+  resolveCanonicalNarrationRequest,
   sanitizeCommsDirective,
   sanitizeShortText,
   shouldFailoverModel,
@@ -29,7 +29,9 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '')
   .filter(Boolean);
 const universeStore = new LiveUniverseStore(path.resolve(__dirname, 'data', 'universe.json'));
 const leaderboardLimiter = new SlidingWindowRateLimiter(12, 60_000);
+const globalLeaderboardLimiter = new SlidingWindowRateLimiter(60, 60_000, 4);
 const beaconLimiter = new SlidingWindowRateLimiter(8, 60_000);
+const globalBeaconLimiter = new SlidingWindowRateLimiter(40, 60_000, 4);
 
 const GEMINI_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash';
@@ -299,7 +301,7 @@ async function createApp(): Promise<express.Express> {
 
   app.post('/api/odyssey/leaderboard', verifySameOrigin, (req: Request, res: Response) => {
     const rate = leaderboardLimiter.check(getClientKey(req));
-    if (!rate.allowed) {
+    if (!rate.allowed || !globalLeaderboardLimiter.check('global').allowed) {
       res.status(429).json({ error: 'Çok fazla skor gönderimi. Biraz bekleyip tekrar deneyin.' });
       return;
     }
@@ -322,7 +324,7 @@ async function createApp(): Promise<express.Express> {
 
   app.post('/api/odyssey/beacons', verifySameOrigin, (req: Request, res: Response) => {
     const rate = beaconLimiter.check(getClientKey(req));
-    if (!rate.allowed) {
+    if (!rate.allowed || !globalBeaconLimiter.check('global').allowed) {
       res.status(429).json({ error: 'Çok sık fener bırakıldı. Biraz bekleyip tekrar deneyin.' });
       return;
     }
@@ -351,32 +353,9 @@ async function createApp(): Promise<express.Express> {
         }
 
         const body = (req.body ?? {}) as NarrateRequestBody;
-        const eventType = sanitizeShortText(body.eventType, 40) || 'chapter_start';
-        const chapterNumber = clampInt(body.chapterNumber, 1, 5, 1);
-        const chapterTitle = sanitizeShortText(body.chapterTitle, 80) || 'Orion’dan Uyanış';
-        const realmName = sanitizeShortText(body.realmName, 60) || 'Helios Eşiği';
-        const realmSubtitle = sanitizeShortText(body.realmSubtitle, 80) || 'Samanyolu · Orion Kolu';
-        const targetName = sanitizeShortText(body.targetName, 80);
-        const targetKind = sanitizeShortText(body.targetKind, 40);
-        const choiceTaken = sanitizeShortText(body.choiceTaken, 120);
-        const branch = sanitizeShortText(body.branch, 24) || 'undecided';
-        const relics = clampInt(body.stats?.relics, 0, 20, 0);
-        const relicsGoal = clampInt(body.stats?.relicsGoal, 1, 20, 10);
-        const wonders = clampInt(body.stats?.wonders, 0, 24, 0);
-        const wondersGoal = clampInt(body.stats?.wondersGoal, 1, 24, 12);
-        const planetsVisited = clampInt(body.stats?.planetsVisited, 0, 50, 0);
-        const mode = sanitizeShortText(body.stats?.mode, 20) === 'combat' ? 'combat' : 'explore';
+        const canonical = resolveCanonicalNarrationRequest(body);
 
-        const cacheKey = buildNarrationCacheKey({
-          eventType,
-          chapterNumber,
-          realmName,
-          targetName,
-          choiceTaken,
-          branch,
-          mode,
-        });
-        const cachedNarration = narrationCache.get(cacheKey);
+        const cachedNarration = narrationCache.get(canonical.cacheKey);
         if (cachedNarration) {
           res.setHeader('X-Odyssey-Cache', 'HIT');
           res.json({ ...cachedNarration, cached: true });
@@ -395,13 +374,15 @@ async function createApp(): Promise<express.Express> {
         const ai = getGeminiClient();
 
         const promptLines = [
-          `Olay Türü: ${eventType}`,
-          `Aktif Odise Bölümü: Bölüm ${chapterNumber} - ${chapterTitle}`,
-          `Odise Yolu / Doktrini: ${branch}`,
-          `Mevcut Diyar: ${realmName} (${realmSubtitle})`,
-          targetName ? `Odak Nesne/Gezegen: ${targetName} (${targetKind || 'gök cismi'})` : '',
-          choiceTaken ? `Kaptanın Verdiği Karar: ${choiceTaken}` : '',
-          `Keşif Durumu: ${relics}/${relicsGoal} Galaksi Kalıntısı, ${wonders}/${wondersGoal} Kozmik Anıt, ${planetsVisited} gezegen yörüngesi ziyaret edildi. Mod: ${mode === 'explore' ? 'Huzurlu Keşif' : 'Savaş'}.`,
+          `Olay Türü: ${canonical.eventType}`,
+          `Aktif Odise Bölümü: Bölüm ${canonical.chapterNumber} - ${canonical.chapterTitle}`,
+          `Odise Yolu / Doktrini: ${canonical.branchTitle} (${canonical.branch})`,
+          `Mevcut Diyar: ${canonical.realmName} (${canonical.realmSubtitle})`,
+          canonical.targetName
+            ? `Odak Nesne/Gezegen: ${canonical.targetName} (${canonical.targetKind || 'gök cismi'})`
+            : '',
+          canonical.choiceTaken ? `Kaptanın Verdiği Karar: ${canonical.choiceTaken}` : '',
+          `Oyun Modu: ${canonical.mode === 'explore' ? 'Huzurlu Keşif' : 'Savaş'}.`,
           'Bu an için ASTRAEA-IX gemi bilinci olarak kısa, sinematik, şiirsel ve ilham verici bir Türkçe uzay günlüğü iletisi üret.',
         ].filter(Boolean);
 
@@ -443,13 +424,13 @@ async function createApp(): Promise<express.Express> {
         };
 
         const result: CachedNarration = {
-          title: sanitizeShortText(parsed.title, 70) || chapterTitle,
+          title: sanitizeShortText(parsed.title, 70) || canonical.chapterTitle,
           transmission: sanitizeShortText(parsed.transmission, 320),
           scienceNote: sanitizeShortText(parsed.scienceNote, 200),
         };
 
         if (result.transmission) {
-          narrationCache.set(cacheKey, result);
+          narrationCache.set(canonical.cacheKey, result);
         }
         res.setHeader('X-Odyssey-Cache', 'MISS');
         res.json({ ...result, cached: false });

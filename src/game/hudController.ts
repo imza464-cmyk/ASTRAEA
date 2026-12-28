@@ -113,6 +113,16 @@ const ICON_FULLSCREEN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
 const ICON_HANGAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L4 7v10l8 5 8-5V7l-8-5z"/><path d="M12 22V12"/><path d="M20 7l-8 5-8-5"/></svg>`;
 const ICON_CAMERA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
 const ICON_GLOBE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
+const ICON_MENU = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>`;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export class HudController {
   private readonly root: HTMLElement;
@@ -225,11 +235,25 @@ export class HudController {
   private fpsBadgeEl!: HTMLElement;
   private achievementToastEl!: HTMLElement;
   private achievementToastTimer: number | null = null;
+  private hudMenuBtnEl!: HTMLButtonElement;
+  private hudMenuPopoverEl!: HTMLElement;
+  private hudMenuOpen = false;
   private settingsOpen = false;
   private codexOpen = false;
   private hangarOpen = false;
   private networkOpen = false;
   private photoModeOpen = false;
+  private readonly onDocumentPointerDown = (e: PointerEvent) => {
+    if (!this.hudMenuOpen) return;
+    const target = e.target as Node | null;
+    if (
+      target &&
+      (this.hudMenuPopoverEl.contains(target) || this.hudMenuBtnEl.contains(target))
+    ) {
+      return;
+    }
+    this.setHudMenuOpen(false);
+  };
   private networkModalEl!: HTMLElement;
   private networkSourceEl!: HTMLElement;
   private networkListEl!: HTMLElement;
@@ -427,16 +451,21 @@ export class HudController {
         <div class="hud-top-right">
           <span class="fps-badge hidden" data-fps-badge="true" aria-label="Kare Hızı">60 FPS</span>
           <button type="button" class="hud-icon-btn hud-ai-btn" data-btn-ai="true" aria-label="ASTRAEA-IX Gemini Kaptanı Aç veya Kapat" title="ASTRAEA-IX Gemini Kaptanı [G]" aria-pressed="false" tabindex="-1">${ICON_GEMINI_AI}<span class="hud-ai-tag">AI</span></button>
-          <button type="button" class="hud-icon-btn" data-btn-photo="true" aria-label="Fotoğraf Modu" title="Fotoğraf Modu [V]" tabindex="-1">${ICON_CAMERA}</button>
-          <button type="button" class="hud-icon-btn" data-btn-hangar="true" aria-label="Hangar" title="Hangar" tabindex="-1">${ICON_HANGAR}</button>
-          <button type="button" class="hud-icon-btn" data-btn-network="true" aria-label="Galaktik Ağ" title="Liderlik &amp; Fenerler" tabindex="-1">${ICON_GLOBE}</button>
-          <button type="button" class="hud-icon-btn" data-btn-codex="true" aria-label="Galaktik Kodeks" title="Galaktik Kodeks" tabindex="-1">${ICON_CODEX}</button>
-          <button type="button" class="hud-icon-btn" data-btn-settings="true" aria-label="Ayarlar" title="Ayarlar" tabindex="-1">${ICON_SETTINGS}</button>
-          <button type="button" class="hud-icon-btn" data-btn-fullscreen="true" aria-label="Tam Ekran" title="Tam Ekran" tabindex="-1">${ICON_FULLSCREEN}</button>
+          <button type="button" class="hud-icon-btn" data-btn-hud-menu="true" aria-label="Sistem Menüsü" title="Hangar, Ağ, Kodeks &amp; Ayarlar" aria-expanded="false" aria-haspopup="menu" tabindex="-1">${ICON_MENU}</button>
           <button type="button" class="hud-icon-btn" data-btn-touch="true" aria-label="Dokunmatik Kontrolleri Aç veya Kapat" title="Dokunmatik Kontroller" aria-pressed="false" tabindex="-1">${ICON_TOUCH_PAD}</button>
           <button type="button" class="hud-icon-btn" data-btn-mute="true" aria-label="Sesi Aç veya Kapat" title="Ses [M]" tabindex="-1">${ICON_SOUND_ON}</button>
           <button type="button" class="hud-icon-btn" data-btn-pause="true" aria-label="Duraklat" title="Duraklat [P]" tabindex="-1">${ICON_PAUSE}</button>
-          <button type="button" class="hud-icon-btn" data-btn-restart="true" aria-label="Yeniden Başlat" title="Yeniden Başlat [R]" tabindex="-1">${ICON_RESTART}</button>
+
+          <div class="hud-menu-popover hidden" data-hud-menu-popover="true" role="menu" aria-label="Gemi Sistemleri Menüsü">
+            <button type="button" class="hud-menu-item" data-btn-hangar="true" role="menuitem" tabindex="-1">${ICON_HANGAR}<span>ASTRAEA Hangarı</span></button>
+            <button type="button" class="hud-menu-item" data-btn-network="true" role="menuitem" tabindex="-1">${ICON_GLOBE}<span>Galaktik Ağ &amp; Skor</span></button>
+            <button type="button" class="hud-menu-item" data-btn-codex="true" role="menuitem" tabindex="-1">${ICON_CODEX}<span>Galaktik Kodeks</span></button>
+            <button type="button" class="hud-menu-item" data-btn-photo="true" role="menuitem" tabindex="-1">${ICON_CAMERA}<span>Fotoğraf Modu</span><em>V</em></button>
+            <button type="button" class="hud-menu-item" data-btn-settings="true" role="menuitem" tabindex="-1">${ICON_SETTINGS}<span>Ayarlar</span></button>
+            <button type="button" class="hud-menu-item" data-btn-fullscreen="true" role="menuitem" tabindex="-1">${ICON_FULLSCREEN}<span>Tam Ekran</span></button>
+            <div class="hud-menu-divider" role="separator"></div>
+            <button type="button" class="hud-menu-item hud-menu-item-danger" data-btn-restart="true" role="menuitem" tabindex="-1">${ICON_RESTART}<span>Yeniden Başlat</span><em>R</em></button>
+          </div>
         </div>
 
         <div class="achievement-toast" data-achievement-toast="true" role="status" aria-live="polite">
@@ -802,6 +831,8 @@ export class HudController {
     this.discoveryNoteEl = this.root.querySelector('[data-discovery-note]')!;
     this.reticleEl = this.root.querySelector('[data-reticle]')!;
     this.aiBtnEl = this.root.querySelector('[data-btn-ai]')!;
+    this.hudMenuBtnEl = this.root.querySelector('[data-btn-hud-menu]')!;
+    this.hudMenuPopoverEl = this.root.querySelector('[data-hud-menu-popover]')!;
     this.muteBtnEl = this.root.querySelector('[data-btn-mute]')!;
     this.touchToggleBtnEl = this.root.querySelector('[data-btn-touch]')!;
     this.xrBtnEl = this.root.querySelector('[data-xr-launch]')!;
@@ -906,8 +937,15 @@ export class HudController {
 
     this.aiBtnEl.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
+      this.setHudMenuOpen(false);
       this.setCommsOpen(!this.commsOpen);
     });
+
+    this.hudMenuBtnEl.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.setHudMenuOpen(!this.hudMenuOpen);
+    });
+    document.addEventListener('pointerdown', this.onDocumentPointerDown);
 
     this.root.querySelector<HTMLButtonElement>('[data-comms-close]')!.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
@@ -944,11 +982,13 @@ export class HudController {
 
     this.root.querySelector<HTMLButtonElement>('[data-btn-pause]')!.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
+      this.setHudMenuOpen(false);
       this.callbacks.onTogglePause();
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-btn-restart]')!.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
+      this.setHudMenuOpen(false);
       this.callbacks.onRestart();
     });
 
@@ -989,18 +1029,23 @@ export class HudController {
     });
 
     const openSettings = () => {
+      this.setHudMenuOpen(false);
       this.setCodexOpen(false);
       this.setHangarOpen(false);
+      this.setNetworkOpen(false);
       this.setSettingsOpen(true);
       this.callbacks.onOpenSettings?.();
     };
     const openCodex = () => {
+      this.setHudMenuOpen(false);
       this.setSettingsOpen(false);
       this.setHangarOpen(false);
+      this.setNetworkOpen(false);
       this.setCodexOpen(true);
       this.callbacks.onOpenCodex?.();
     };
     const openHangar = () => {
+      this.setHudMenuOpen(false);
       this.setSettingsOpen(false);
       this.setCodexOpen(false);
       this.setNetworkOpen(false);
@@ -1008,12 +1053,23 @@ export class HudController {
       this.callbacks.onOpenHangar?.();
     };
     const openNetwork = () => {
+      this.setHudMenuOpen(false);
       this.setSettingsOpen(false);
       this.setCodexOpen(false);
       this.setHangarOpen(false);
       this.setNetworkOpen(true);
       this.callbacks.onOpenNetwork?.();
     };
+
+    const bindBackdropClose = (backdrop: HTMLElement, onClose: () => void) => {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) onClose();
+      });
+    };
+    bindBackdropClose(this.settingsModalEl, () => this.setSettingsOpen(false));
+    bindBackdropClose(this.codexModalEl, () => this.setCodexOpen(false));
+    bindBackdropClose(this.hangarModalEl, () => this.setHangarOpen(false));
+    bindBackdropClose(this.networkModalEl, () => this.setNetworkOpen(false));
 
     this.root.querySelector('[data-title-network]')!.addEventListener('click', openNetwork);
     this.root.querySelector('[data-btn-network]')!.addEventListener('click', openNetwork);
@@ -1049,7 +1105,10 @@ export class HudController {
       btn.addEventListener('click', () => this.setHangarOpen(false));
     });
 
-    const togglePhoto = () => this.callbacks.onTogglePhotoMode?.();
+    const togglePhoto = () => {
+      this.setHudMenuOpen(false);
+      this.callbacks.onTogglePhotoMode?.();
+    };
     this.root.querySelector('[data-btn-photo]')!.addEventListener('click', togglePhoto);
     this.root.querySelector('[data-action="pause-photo"]')!.addEventListener('click', togglePhoto);
     this.root.querySelector('[data-photo-exit]')!.addEventListener('click', togglePhoto);
@@ -1083,7 +1142,10 @@ export class HudController {
     this.root.querySelector('[data-btn-codex]')!.addEventListener('click', openCodex);
     this.root.querySelector('[data-action="pause-codex"]')!.addEventListener('click', openCodex);
 
-    const handleFullscreen = () => this.callbacks.onToggleFullscreen?.();
+    const handleFullscreen = () => {
+      this.setHudMenuOpen(false);
+      this.callbacks.onToggleFullscreen?.();
+    };
     this.root.querySelector('[data-title-fullscreen]')!.addEventListener('click', handleFullscreen);
     this.root.querySelector('[data-btn-fullscreen]')!.addEventListener('click', handleFullscreen);
 
@@ -1329,6 +1391,10 @@ export class HudController {
 
   setCommsOpen(open: boolean): void {
     this.commsOpen = open;
+    if (open) {
+      this.setHudMenuOpen(false);
+    }
+    this.playingHudEl.classList.toggle('comms-open', open);
     this.commsDrawerEl.classList.toggle('open', open);
     this.commsDrawerEl.setAttribute('aria-hidden', String(!open));
     this.aiBtnEl.classList.toggle('active', open);
@@ -2008,6 +2074,17 @@ export class HudController {
     this.fpsBadgeEl.textContent = `${Math.max(0, Math.round(fps))} FPS`;
   }
 
+  setHudMenuOpen(open: boolean): void {
+    this.hudMenuOpen = open;
+    this.hudMenuPopoverEl.classList.toggle('hidden', !open);
+    this.hudMenuBtnEl.classList.toggle('active', open);
+    this.hudMenuBtnEl.setAttribute('aria-expanded', String(open));
+  }
+
+  isHudMenuOpen(): boolean {
+    return this.hudMenuOpen;
+  }
+
   setSettingsOpen(open: boolean): void {
     this.settingsOpen = open;
     this.settingsModalEl.classList.toggle('hidden', !open);
@@ -2026,6 +2103,25 @@ export class HudController {
   setNetworkOpen(open: boolean): void {
     this.networkOpen = open;
     this.networkModalEl.classList.toggle('hidden', !open);
+  }
+
+  closeActiveOverlay(): boolean {
+    if (this.hudMenuOpen) {
+      this.setHudMenuOpen(false);
+      return true;
+    }
+    if (this.settingsOpen || this.codexOpen || this.hangarOpen || this.networkOpen) {
+      this.setSettingsOpen(false);
+      this.setCodexOpen(false);
+      this.setHangarOpen(false);
+      this.setNetworkOpen(false);
+      return true;
+    }
+    if (this.commsOpen) {
+      this.setCommsOpen(false);
+      return true;
+    }
+    return false;
   }
 
   renderNetwork(
@@ -2047,7 +2143,7 @@ export class HudController {
           (e, i) => `
           <div class="network-row">
             <span class="net-rank">#${i + 1}</span>
-            <strong class="net-name">${e.captain.replace(/</g, '&lt;')}</strong>
+            <strong class="net-name">${escapeHtml(e.captain)}</strong>
             <span class="net-meta">${e.mode === 'combat' ? 'SAVAŞ' : 'KEŞİF'} · ${e.bossesDefeated} Boss</span>
             <span class="net-score">${Math.round(e.score).toLocaleString('tr-TR')}</span>
           </div>`,
@@ -2056,17 +2152,17 @@ export class HudController {
     }
 
     if (beacons.length === 0) {
-      this.beaconListEl.innerHTML = `<p class="network-empty">${activeRealmName} diyarında henüz fener bırakılmamış.</p>`;
+      this.beaconListEl.innerHTML = `<p class="network-empty">${escapeHtml(activeRealmName)} diyarında henüz fener bırakılmamış.</p>`;
     } else {
       this.beaconListEl.innerHTML = beacons
         .map(
           (b) => `
           <div class="network-beacon">
             <div class="network-beacon-head">
-              <strong>◈ ${b.captain.replace(/</g, '&lt;')}</strong>
-              <span>(${b.x}, ${b.y}, ${b.z})</span>
+              <strong>◈ ${escapeHtml(b.captain)}</strong>
+              <span>(${Math.round(b.x)}, ${Math.round(b.y)}, ${Math.round(b.z)})</span>
             </div>
-            <p>${b.message.replace(/</g, '&lt;')}</p>
+            <p>${escapeHtml(b.message)}</p>
           </div>`,
         )
         .join('');
@@ -2187,6 +2283,7 @@ export class HudController {
 
   isAnyOverlayOpen(): boolean {
     return (
+      this.hudMenuOpen ||
       this.settingsOpen ||
       this.codexOpen ||
       this.hangarOpen ||
@@ -2272,6 +2369,7 @@ export class HudController {
   }
 
   dispose(): void {
+    document.removeEventListener('pointerdown', this.onDocumentPointerDown);
     if (this.bannerTimer !== null) window.clearTimeout(this.bannerTimer);
     if (this.discoveryTimer !== null) window.clearTimeout(this.discoveryTimer);
     if (this.reticleTimer !== null) window.clearTimeout(this.reticleTimer);

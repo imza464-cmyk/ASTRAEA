@@ -122,6 +122,16 @@ export function getApiBaseUrl(): string {
   return typeof envBase === 'string' ? envBase.trim().replace(/\/+$/, '') : '';
 }
 
+export function hasBackendApi(): boolean {
+  if (getApiBaseUrl()) return true;
+  if (typeof window === 'undefined') return true;
+  const host = window.location.hostname.toLowerCase();
+  if (host.endsWith('.github.io') || window.location.protocol === 'file:') {
+    return false;
+  }
+  return true;
+}
+
 function resolveApiUrl(path: string): string {
   const base = getApiBaseUrl();
   return base ? `${base}${path}` : path;
@@ -132,6 +142,9 @@ async function fetchJsonWithTimeout<T>(
   init?: RequestInit,
   timeoutMs = 20000,
 ): Promise<T> {
+  if (!hasBackendApi()) {
+    throw new Error('Canlı sunucu bağlantısı bu statik oturumda kapalı (yerel mod aktif).');
+  }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {

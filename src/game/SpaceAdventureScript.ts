@@ -1791,10 +1791,40 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.input.endFrame();
   }
 
+  private isTextInputFocused(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active) return false;
+    const tag = active.tagName;
+    return (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      active.isContentEditable
+    );
+  }
+
   private handleGlobalShortcuts(): void {
     this.gpState = this.input.pollGamepad();
     if (this.gpState.pauseJustPressed && (this.state.phase === 'playing' || this.state.phase === 'paused')) {
       this.handleTogglePause();
+    }
+
+    if (this.input.consumeJustPressed('Escape')) {
+      if (this.photoModeActive) {
+        this.handleTogglePhotoMode();
+        return;
+      }
+      if (this.hud.closeActiveOverlay()) {
+        return;
+      }
+      if (this.state.phase === 'playing' || this.state.phase === 'paused') {
+        this.handleTogglePause();
+      }
+      return;
+    }
+
+    if (this.isTextInputFocused()) {
+      return;
     }
 
     if (this.input.consumeJustPressed('KeyM')) {
@@ -1802,6 +1832,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     if (this.state.phase === 'title') {
+      if (this.hud.isAnyOverlayOpen()) {
+        return;
+      }
       if (
         this.input.consumeJustPressed('Enter') ||
         this.input.consumeJustPressed('Space')
@@ -1812,6 +1845,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     if (this.state.phase === 'gameover') {
+      if (this.hud.isAnyOverlayOpen()) {
+        return;
+      }
       if (
         this.input.consumeJustPressed('Enter') ||
         this.input.consumeJustPressed('KeyR')
@@ -1833,6 +1869,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
       return;
     }
 
+    if (this.hud.isAnyOverlayOpen()) {
+      return;
+    }
+
     if (this.input.consumeJustPressed('KeyG')) {
       this.hud.setCommsOpen(!this.hud.isCommsOpen());
       return;
@@ -1840,26 +1880,6 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
     if (this.input.consumeJustPressed('KeyV')) {
       this.handleTogglePhotoMode();
-      return;
-    }
-
-    if (this.input.consumeJustPressed('Escape')) {
-      if (this.photoModeActive) {
-        this.handleTogglePhotoMode();
-        return;
-      }
-      if (this.hud.isAnyOverlayOpen()) {
-        this.hud.setSettingsOpen(false);
-        this.hud.setCodexOpen(false);
-        this.hud.setHangarOpen(false);
-        this.hud.setNetworkOpen(false);
-        return;
-      }
-      if (this.hud.isCommsOpen()) {
-        this.hud.setCommsOpen(false);
-        return;
-      }
-      this.handleTogglePause();
       return;
     }
 
