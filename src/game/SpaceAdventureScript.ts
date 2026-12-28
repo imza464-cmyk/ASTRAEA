@@ -2,8 +2,23 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { GameRuntime } from './gameRuntime';
 import { HudController, type RadarBlip } from './hudController';
-import { InputHub } from './inputHub';
+import { InputHub, type GamepadFrameState } from './inputHub';
 import { ParticlePool } from './particlePool';
+import {
+  clearSavedRun,
+  createDefaultSettings,
+  getAchievementDef,
+  loadProfile,
+  loadSavedRun,
+  loadSettings,
+  mergeRunIntoProfile,
+  saveActiveRun,
+  saveProfile,
+  saveSettings,
+  type GalacticProfile,
+  type GameSettings,
+  type SavedRunPayload,
+} from './saveSystem';
 import {
   createRealmSolarSystem,
   disposeRealmSolarSystem,
@@ -225,6 +240,22 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
   private state: GameRunState;
   private odyssey: OdysseyState = createInitialOdysseyState();
+  private settings: GameSettings;
+  private profile: GalacticProfile;
+  private savedRun: SavedRunPayload | null;
+  private gpState: GamepadFrameState = {
+    connected: false,
+    yaw: 0,
+    thrust: 0,
+    pitch: 0,
+    boostHeld: false,
+    fireHeld: false,
+    fireJustPressed: false,
+    quickTurnJustPressed: false,
+    pauseJustPressed: false,
+  };
+  private lastAutoSaveAt = 0;
+  private lastFpsUpdateAt = 0;
   private readonly commsHistory: CommsHistoryEntry[] = [];
   private geminiConfigured = false;
   private narrationInFlight = false;
@@ -323,14 +354,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.isSoftwareGl = isSoftwareGl;
     this.autostart = autostart;
 
-    let savedBest = 0;
-    try {
-      const raw = window.localStorage.getItem(BEST_SCORE_STORAGE_KEY);
-      if (raw) savedBest = Math.max(0, Number.parseInt(raw, 10) || 0);
-    } catch {
-      // Ignore storage failures in sandboxed contexts
-    }
-    this.state = createInitialRunState(savedBest, initialMode);
+    this.settings = loadSettings();
+    this.profile = loadProfile();
+    this.savedRun = loadSavedRun();
+    this.state = createInitialRunState(this.profile.bestScore, initialMode);
   }
 
   private ensureSolarSystem(realmId: RealmId): RealmSolarSystem {
@@ -473,7 +500,25 @@ export class SpaceAdventureScript extends THREE.Object3D {
       onEnterXR: () => {
         void this.runtime.startXRSession();
       },
+      onResumeSavedRun: () => this.handleResumeSavedRun(),
+      onSettingsChange: (patch) => this.handleSettingsChange(patch),
+      onResetSettings: () => this.handleResetSettings(),
+      onToggleFullscreen: () => {
+        void this.runtime.toggleFullscreen();
+      },
+      onOpenCodex: () => {
+        this.input.clearAll();
+        this.hud.renderCodex(this.profile);
+      },
+      onOpenSettings: () => {
+        this.input.clearAll();
+        this.hud.syncSettings(this.settings);
+      },
     });
+    this.applySettingsToSystems();
+    this.hud.syncSettings(this.settings);
+    this.hud.renderCodex(this.profile);
+    this.hud.setSavedRunAvailable(this.savedRun);
     this.hud.syncOdyssey(this.odyssey, this.state.mode);
     void this.checkGeminiBackendStatus();
     this.input.setOnTouchDetected(() => {
@@ -490,7 +535,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     // Wide cinematic FOV & colossal galactic draw distance (11 km)
-    camera.fov = 62;
+    camera.fov = this.settings.fov;
     camera.near = 0.2;
     camera.far = 11000;
     camera.updateProjectionMatrix();
@@ -525,12 +570,121 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.hud.syncState(this.state);
   }
 
-  private saveBestScore(best: number): void {
-    try {
-      window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(Math.round(best)));
-    } catch {
-      // Ignore storage write errors
+  private applySettingsToSystems(): void {
+    this.runtime.applyGraphicsSettings({
+      quality: this.settings.quality,
+      bloomEnabled: this.settings.bloomEnabled,
+      fov: this.settings.fov,
+    });
+    this.sound.setVolumes(
+      this.settings.masterVolume,
+      this.settings.musicVolume,
+      this.settings.sfxVolume,
+    );
+  }
+
+  private handleSettingsChange(patch: Partial<GameSettings>): void {
+    this.settings = {
+      ...this.settings,
+      ...patch,
+    };
+    saveSettings(this.settings);
+    this.applySettingsToSystems();
+    this.hud.syncSettings(this.settings);
+  }
+
+  private handleResetSettings(): void {
+    this.settings = createDefaultSettings();
+    saveSettings(this.settings);
+    this.applySettingsToSystems();
+    this.hud.syncSettings(this.settings);
+  }
+
+  handleContextLost(): void {
+    if (this.state.phase === 'playing') {
+      this.state = togglePause(this.state);
+      this.hud.syncState(this.state);
     }
+    this.hud.showBanner('WEBGL BAĞLAMI KESİLDİ · KURTARMA BEKLENİYOR', 4000);
+  }
+
+  handleContextRestored(): void {
+    this.hud.showBanner('WEBGL BAĞLAMI GERİ YÜKLENDİ', 2400);
+  }
+
+  private persistProfileAndRun(isRunEnd = false): void {
+    const merged = mergeRunIntoProfile(this.profile, this.state, this.odyssey, {
+      isRunEnd,
+    });
+    this.profile = merged.profile;
+    saveProfile(this.profile);
+    this.hud.renderCodex(this.profile);
+
+    if (merged.newlyUnlocked.length > 0) {
+      const def = getAchievementDef(merged.newlyUnlocked[0]);
+      this.hud.showAchievementUnlock(def);
+      this.sound.playAchievementChime();
+    }
+
+    if (this.state.phase === 'gameover' || isRunEnd) {
+      clearSavedRun();
+      this.savedRun = null;
+      this.hud.setSavedRunAvailable(null);
+      return;
+    }
+
+    if (this.state.phase === 'playing' || this.state.phase === 'paused') {
+      const payload: SavedRunPayload = {
+        version: 1,
+        savedAt: Date.now(),
+        state: this.state,
+        odyssey: this.odyssey,
+        shipPos: {
+          x: Math.round(this.shipPos.x * 100) / 100,
+          y: Math.round(this.shipPos.y * 100) / 100,
+          z: Math.round(this.shipPos.z * 100) / 100,
+        },
+        shipYaw: this.shipYaw,
+      };
+      this.savedRun = payload;
+      saveActiveRun(payload);
+      this.hud.setSavedRunAvailable(payload);
+    }
+  }
+
+  private handleResumeSavedRun(): void {
+    const saved = this.savedRun ?? loadSavedRun();
+    if (!saved) return;
+
+    this.input.clearAll();
+    this.hud.setSettingsOpen(false);
+    this.hud.setCodexOpen(false);
+    this.hud.hideOdysseyChoiceModal();
+    this.pendingDefeat = false;
+    this.runSessionId += 1;
+
+    this.state = {
+      ...saved.state,
+      bestScore: Math.max(saved.state.bestScore, this.profile.bestScore),
+      phase: 'playing',
+    };
+    this.odyssey = saved.odyssey;
+    this.shipPos.set(saved.shipPos.x, saved.shipPos.y, saved.shipPos.z);
+    this.shipVel.set(0, 0, 0);
+    this.shipYaw = saved.shipYaw;
+    this.shipPitch = 0;
+    this.buildRealmWorld(this.state.realm);
+    this.hud.syncState(this.state);
+    this.hud.syncOdyssey(this.odyssey, this.state.mode);
+    this.renderRadar();
+
+    const cfg = getRealmConfig(this.state.realm);
+    this.hud.showBanner(`KAYIT YÜKLENDİ · ${cfg.name}`, 3000);
+  }
+
+  private saveBestScore(_best: number): void {
+    this.persistProfileAndRun(this.state.phase === 'gameover');
+    void BEST_SCORE_STORAGE_KEY;
   }
 
   private handleStartRun(): void {
@@ -1005,6 +1159,20 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
     this.handleGlobalShortcuts();
 
+    if (this.settings.showFps && this.elapsedClock - this.lastFpsUpdateAt >= 0.4) {
+      this.lastFpsUpdateAt = this.elapsedClock;
+      this.hud.setFps(this.runtime.getFps());
+    }
+
+    const speedRatio = this.shipVel.length() / Math.max(1, 64 * this.odyssey.speedMult);
+    this.sound.updateContinuousAudio({
+      active: this.state.phase === 'playing' && !this.hud.isAnyOverlayOpen(),
+      realm: this.state.realm,
+      mode: this.state.mode,
+      speedRatio,
+      boostActive: this.wasBoosting,
+    });
+
     if (this.state.phase === 'title') {
       this.animateTitleBackdrop(dt);
       this.input.endFrame();
@@ -1014,7 +1182,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     if (
       this.state.phase === 'paused' ||
       this.state.phase === 'gameover' ||
-      this.hud.hasPendingChoiceModal()
+      this.hud.isAnyOverlayOpen()
     ) {
       this.particles.update(dt * 0.35);
       this.input.endFrame();
@@ -1054,10 +1222,16 @@ export class SpaceAdventureScript extends THREE.Object3D {
     if (this.aiOverdriveTimer > 0) {
       this.aiOverdriveTimer = Math.max(0, this.aiOverdriveTimer - dt);
     }
-    const boostRequested = this.input.isBoostHeld() || this.aiOverdriveTimer > 0;
+    const boostRequested =
+      this.input.isBoostHeld() || this.gpState.boostHeld || this.aiOverdriveTimer > 0;
     const timerResult = tickRunTimers(this.state, dt, boostRequested);
     this.state = timerResult.state;
     const boostActive = timerResult.boostActive;
+
+    if (this.elapsedClock - this.lastAutoSaveAt >= 12) {
+      this.lastAutoSaveAt = this.elapsedClock;
+      this.persistProfileAndRun(false);
+    }
 
     if (boostActive && !this.wasBoosting) {
       this.sound.playBoostEngage();
@@ -1096,6 +1270,11 @@ export class SpaceAdventureScript extends THREE.Object3D {
   }
 
   private handleGlobalShortcuts(): void {
+    this.gpState = this.input.pollGamepad();
+    if (this.gpState.pauseJustPressed && (this.state.phase === 'playing' || this.state.phase === 'paused')) {
+      this.handleTogglePause();
+    }
+
     if (this.input.consumeJustPressed('KeyM')) {
       this.handleToggleMute();
     }
@@ -1138,6 +1317,11 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     if (this.input.consumeJustPressed('Escape')) {
+      if (this.hud.isAnyOverlayOpen()) {
+        this.hud.setSettingsOpen(false);
+        this.hud.setCodexOpen(false);
+        return;
+      }
       if (this.hud.isCommsOpen()) {
         this.hud.setCommsOpen(false);
         return;
@@ -1201,9 +1385,13 @@ export class SpaceAdventureScript extends THREE.Object3D {
   }
 
   private updatePlayerFlight(dt: number, boostActive: boolean): void {
-    if (this.input.consumeQuickTurn() && this.quickTurnRemaining <= 0.05) {
+    if (
+      (this.input.consumeQuickTurn() || this.gpState.quickTurnJustPressed) &&
+      this.quickTurnRemaining <= 0.05
+    ) {
       this.quickTurnRemaining = Math.PI;
       this.sound.playBoostEngage();
+      this.input.triggerHaptic(75, 0.35, 0.25);
       this.shipSquash = 1.14;
     }
 
@@ -1213,14 +1401,21 @@ export class SpaceAdventureScript extends THREE.Object3D {
     if (this.input.isHeld('KeyD') || this.input.isHeld('ArrowRight')) yawInput -= 1;
 
     const touchAxes = this.input.getTouchAxes();
-    yawInput = THREE.MathUtils.clamp(yawInput - touchAxes.yaw, -1, 1);
+    yawInput = THREE.MathUtils.clamp(
+      (yawInput - touchAxes.yaw - this.gpState.yaw) * this.settings.sensitivity,
+      -1.4,
+      1.4,
+    );
+
+    const pitchSign = this.settings.invertPitch ? -1 : 1;
+    pitchInput += this.gpState.pitch * pitchSign * this.settings.sensitivity;
 
     const ptr = this.input.getPointerNdc();
     if (ptr.active && !this.hud.isTouchControlsVisible() && this.quickTurnRemaining <= 0.01) {
       const deadX = Math.abs(ptr.x) > 0.36 ? (ptr.x - Math.sign(ptr.x) * 0.36) / 0.64 : 0;
       const deadY = Math.abs(ptr.y) > 0.32 ? (ptr.y - Math.sign(ptr.y) * 0.32) / 0.68 : 0;
-      yawInput -= deadX * 0.95;
-      pitchInput += deadY * 0.68;
+      yawInput -= deadX * 0.95 * this.settings.sensitivity;
+      pitchInput += deadY * 0.68 * pitchSign * this.settings.sensitivity;
     }
 
     const keyVertical =
@@ -1256,7 +1451,11 @@ export class SpaceAdventureScript extends THREE.Object3D {
     const keyThrustFwd =
       (this.input.isHeld('KeyW') || this.input.isHeld('ArrowUp') ? 1 : 0) -
       (this.input.isHeld('KeyS') || this.input.isHeld('ArrowDown') ? 0.85 : 0);
-    const thrustFwd = THREE.MathUtils.clamp(keyThrustFwd + touchAxes.thrust, -0.85, 1);
+    const thrustFwd = THREE.MathUtils.clamp(
+      keyThrustFwd + touchAxes.thrust + this.gpState.thrust,
+      -0.85,
+      1,
+    );
 
     // Interstellar cruise & hyper-drive boost speeds scaled by Odyssey Captain Protocol upgrades
     const baseSpeed = (boostActive ? 185 : 64) * this.odyssey.speedMult;
@@ -1468,6 +1667,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     const wantsFire =
       this.input.consumeFireJustPressed() ||
       this.input.isFiringHeld() ||
+      this.gpState.fireHeld ||
       this.xrPinchFiring;
 
     if (wantsFire && this.fireCooldown <= 0) {
@@ -1480,6 +1680,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.muzzleToggle = !this.muzzleToggle;
     this.shipSquash = 0.94;
     this.sound.playPlasmaShot();
+    this.input.triggerHaptic(32, 0.18, 0.12);
     this.hud.flashReticle(false);
 
     const localMuzzle = this.muzzleToggle ? this.shipRig.muzzleLeft : this.shipRig.muzzleRight;
@@ -1519,7 +1720,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
   private updateExploreScanner(dt: number): void {
     this.scannerCooldown = Math.max(0, this.scannerCooldown - dt);
-    if (this.input.consumeFireJustPressed()) {
+    if (this.input.consumeFireJustPressed() || this.gpState.fireJustPressed) {
       this.triggerScannerPulse();
     }
 
@@ -2180,7 +2381,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     const camera = this.runtime.camera;
     if (this.runtime.renderer.xr.isPresenting) return;
 
-    const targetFov = boostActive ? 80 : 62;
+    const targetFov = boostActive ? Math.min(92, this.settings.fov + 18) : this.settings.fov;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 6.2, dt);
       camera.updateProjectionMatrix();
@@ -2741,6 +2942,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.warmTimerId = null;
     }
     this.input.detach();
+    this.sound.dispose();
     this.hud?.dispose();
     this.particles.dispose();
     this.clearDynamicEntities();

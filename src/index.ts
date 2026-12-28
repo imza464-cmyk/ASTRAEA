@@ -43,7 +43,16 @@ function showWebglFallback(err: unknown): void {
   `;
 }
 
+function registerServiceWorker(): void {
+  if ('serviceWorker' in navigator && /^https?:$/.test(window.location.protocol)) {
+    window.addEventListener('load', () => {
+      void navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+}
+
 function bootstrap(): void {
+  registerServiceWorker();
   const isSoftwareGl = detectSoftwareWebGL();
   const params = new URLSearchParams(window.location.search);
   const autostart = params.get('autostart') === '1';
@@ -57,6 +66,8 @@ function bootstrap(): void {
       isSoftwareGl,
       onSelectStart: () => adventure?.onSelectStart(),
       onSelectEnd: () => adventure?.onSelectEnd(),
+      onContextLost: () => adventure?.handleContextLost(),
+      onContextRestored: () => adventure?.handleContextRestored(),
       onUpdate: () => adventure?.update(),
     });
 

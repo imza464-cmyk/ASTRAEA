@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+  <defs>
+    <radialGradient id="neb1" cx="76%" cy="48%" r="52%">
+      <stop offset="0%" stop-color="#38d9f5" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#1b346e" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#050814" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="neb2" cx="22%" cy="32%" r="48%">
+      <stop offset="0%" stop-color="#d96bff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#050814" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun" cx="40%" cy="35%" r="60%">
+      <stop offset="0%" stop-color="#fff4d1"/>
+      <stop offset="55%" stop-color="#f5a623"/>
+      <stop offset="100%" stop-color="#a84e00"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#050814"/>
+  <rect width="1200" height="630" fill="url(#neb1)"/>
+  <rect width="1200" height="630" fill="url(#neb2)"/>
+
+  <!-- Subtle stars -->
+  <g fill="#eef4fc" opacity="0.72">
+    <circle cx="90" cy="84" r="1.8"/><circle cx="240" cy="140" r="1.2"/><circle cx="420" cy="70" r="2.1"/>
+    <circle cx="620" cy="112" r="1.4"/><circle cx="1090" cy="96" r="2"/><circle cx="1140" cy="280" r="1.5"/>
+    <circle cx="180" cy="540" r="1.8"/><circle cx="490" cy="560" r="1.3"/><circle cx="760" cy="540" r="2.2"/>
+    <circle cx="1020" cy="520" r="1.5"/><circle cx="320" cy="480" r="1.1"/><circle cx="680" cy="240" r="1.3"/>
+  </g>
+
+  <!-- Right-side orbital system illustration -->
+  <g transform="translate(915,315)">
+    <circle r="210" fill="none" stroke="rgba(56,217,245,0.22)" stroke-width="1.5" stroke-dasharray="10 8"/>
+    <circle r="145" fill="none" stroke="rgba(245,166,35,0.34)" stroke-width="1.5"/>
+    <circle r="58" fill="url(#sun)"/>
+    <circle cx="-116" cy="-86" r="22" fill="#38d9f5"/>
+    <ellipse cx="-116" cy="-86" rx="44" ry="12" fill="none" stroke="#b3f2ff" stroke-width="3" transform="rotate(-18 -116 -86)"/>
+    <circle cx="164" cy="130" r="14" fill="#2ce6a8"/>
+    <circle cx="-186" cy="96" r="10" fill="#d96bff"/>
+  </g>
+
+  <!-- Left lockup -->
+  <g transform="translate(88,210)">
+    <text x="0" y="0" font-family="'Segoe UI', system-ui, sans-serif" font-size="22" font-weight="700" letter-spacing="7" fill="#38d9f5">3D WEBXR · GEMİNİ ASTRAEA-IX</text>
+    <text x="0" y="102" font-family="'Segoe UI', system-ui, sans-serif" font-size="108" font-weight="800" letter-spacing="14" fill="#eef4fc">ASTRAEA</text>
+    <line x1="0" y1="126" x2="540" y2="126" stroke="#38d9f5" stroke-width="3" opacity="0.8"/>
+    <text x="0" y="176" font-family="'Segoe UI', system-ui, sans-serif" font-size="38" font-weight="700" letter-spacing="16" fill="#f5a623">KOZMİK ODİSE</text>
+    <text x="0" y="232" font-family="'Segoe UI', system-ui, sans-serif" font-size="22" fill="#a8bed9">4 Yıldız Diyarı · 25 Gezegen · 5 Bölümlük Odise · Galaktik Kodeks</text>
+  </g>
+</svg>

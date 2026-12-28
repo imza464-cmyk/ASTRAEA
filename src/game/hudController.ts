@@ -1,5 +1,6 @@
 import {
   MAX_HULL_HP,
+  REALM_WONDERS,
   TOTAL_REALMS,
   TOTAL_RELICS_GOAL,
   TOTAL_WONDERS_GOAL,
@@ -8,6 +9,15 @@ import {
   type GameMode,
   type GameRunState,
 } from './spaceRules';
+import {
+  ACHIEVEMENTS,
+  ALL_PLANET_CODEX,
+  type AchievementDef,
+  type GalacticProfile,
+  type GameSettings,
+  type GraphicsQuality,
+  type SavedRunPayload,
+} from './saveSystem';
 
 import {
   getOdysseyBranchDef,
@@ -35,6 +45,12 @@ export interface HudCallbacks {
   onSelectOdysseyChoice: (choiceId: OdysseyChoiceId) => void;
   onToggleComms?: (open: boolean) => void;
   onEnterXR?: () => void;
+  onResumeSavedRun?: () => void;
+  onSettingsChange?: (patch: Partial<GameSettings>) => void;
+  onResetSettings?: () => void;
+  onToggleFullscreen?: () => void;
+  onOpenCodex?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export interface RadarBlip {
@@ -69,6 +85,9 @@ const ICON_RESTART = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 const ICON_TOUCH_PAD = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15.5" cy="11" r="1" fill="currentColor"/><circle cx="17.5" cy="13" r="1" fill="currentColor"/></svg>`;
 const ICON_GEMINI_AI = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5L14.4 9.6L21.5 12L14.4 14.4L12 21.5L9.6 14.4L2.5 12L9.6 9.6L12 2.5Z"/><circle cx="19" cy="5" r="1.4" fill="currentColor" stroke="none"/></svg>`;
 const ICON_CLOSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+const ICON_SETTINGS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`;
+const ICON_CODEX = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`;
+const ICON_FULLSCREEN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>`;
 
 export class HudController {
   private readonly root: HTMLElement;
@@ -160,6 +179,18 @@ export class HudController {
   private readonly heldButtonPointers = new Map<TouchActionName, Set<number>>();
 
   private pauseModalEl!: HTMLElement;
+  private settingsModalEl!: HTMLElement;
+  private codexModalEl!: HTMLElement;
+  private codexBodyEl!: HTMLElement;
+  private codexStatsEl!: HTMLElement;
+  private codexTab: 'planets' | 'wonders' | 'achievements' = 'planets';
+  private lastProfile: GalacticProfile | null = null;
+  private resumeSaveBtnEl!: HTMLButtonElement;
+  private fpsBadgeEl!: HTMLElement;
+  private achievementToastEl!: HTMLElement;
+  private achievementToastTimer: number | null = null;
+  private settingsOpen = false;
+  private codexOpen = false;
   private gameoverModalEl!: HTMLElement;
   private gameoverCardEl!: HTMLElement;
   private gameoverKickerEl!: HTMLElement;
@@ -218,7 +249,14 @@ export class HudController {
 
           <div class="title-actions">
             <button type="button" class="btn-primary" data-start="true">YOLCULUĞA BAŞLA</button>
+            <button type="button" class="btn-emerald-action hidden" data-resume-save="true">DEVAM ET</button>
             <button type="button" class="btn-secondary" data-xr-launch="true" style="display:none">XR MODUNA GEÇ</button>
+          </div>
+
+          <div class="title-utility-row">
+            <button type="button" class="btn-utility" data-title-codex="true">${ICON_CODEX}<span>KODEKS</span></button>
+            <button type="button" class="btn-utility" data-title-settings="true">${ICON_SETTINGS}<span>AYARLAR</span></button>
+            <button type="button" class="btn-utility" data-title-fullscreen="true">${ICON_FULLSCREEN}<span>TAM EKRAN</span></button>
           </div>
         </div>
 
@@ -312,11 +350,23 @@ export class HudController {
         </div>
 
         <div class="hud-top-right">
+          <span class="fps-badge hidden" data-fps-badge="true" aria-label="Kare Hızı">60 FPS</span>
           <button type="button" class="hud-icon-btn hud-ai-btn" data-btn-ai="true" aria-label="ASTRAEA-IX Gemini Kaptanı Aç veya Kapat" title="ASTRAEA-IX Gemini Kaptanı [G]" aria-pressed="false" tabindex="-1">${ICON_GEMINI_AI}<span class="hud-ai-tag">AI</span></button>
+          <button type="button" class="hud-icon-btn" data-btn-codex="true" aria-label="Galaktik Kodeks" title="Galaktik Kodeks" tabindex="-1">${ICON_CODEX}</button>
+          <button type="button" class="hud-icon-btn" data-btn-settings="true" aria-label="Ayarlar" title="Ayarlar" tabindex="-1">${ICON_SETTINGS}</button>
+          <button type="button" class="hud-icon-btn" data-btn-fullscreen="true" aria-label="Tam Ekran" title="Tam Ekran" tabindex="-1">${ICON_FULLSCREEN}</button>
           <button type="button" class="hud-icon-btn" data-btn-touch="true" aria-label="Dokunmatik Kontrolleri Aç veya Kapat" title="Dokunmatik Kontroller" aria-pressed="false" tabindex="-1">${ICON_TOUCH_PAD}</button>
           <button type="button" class="hud-icon-btn" data-btn-mute="true" aria-label="Sesi Aç veya Kapat" title="Ses [M]" tabindex="-1">${ICON_SOUND_ON}</button>
           <button type="button" class="hud-icon-btn" data-btn-pause="true" aria-label="Duraklat" title="Duraklat [P]" tabindex="-1">${ICON_PAUSE}</button>
           <button type="button" class="hud-icon-btn" data-btn-restart="true" aria-label="Yeniden Başlat" title="Yeniden Başlat [R]" tabindex="-1">${ICON_RESTART}</button>
+        </div>
+
+        <div class="achievement-toast" data-achievement-toast="true" role="status" aria-live="polite">
+          <span class="ach-toast-glyph" data-ach-glyph="true">★</span>
+          <div>
+            <span class="ach-toast-kicker">BAŞARIM KAZANILDI</span>
+            <strong class="ach-toast-title" data-ach-title="true"></strong>
+          </div>
         </div>
 
         <!-- ASTRAEA-IX GEMINI CO-PILOT COMMS CONSOLE -->
@@ -423,9 +473,104 @@ export class HudController {
           </div>
           <div class="modal-actions">
             <button type="button" class="btn-primary" data-action="resume">DEVAM ET</button>
+            <button type="button" class="btn-secondary" data-action="pause-codex">KODEKS &amp; BAŞARIMLAR</button>
+            <button type="button" class="btn-secondary" data-action="pause-settings">AYARLAR</button>
             <button type="button" class="btn-secondary" data-action="restart">YENİDEN BAŞLAT</button>
             <button type="button" class="btn-secondary" data-action="title">ANA MENÜ</button>
           </div>
+        </div>
+      </div>
+
+      <!-- SETTINGS MODAL -->
+      <div class="modal-backdrop hidden" data-modal-settings="true" role="dialog" aria-modal="true" aria-label="Oyun Ayarları">
+        <div class="modal-card panel-modal-card">
+          <div class="panel-modal-head">
+            <div>
+              <span class="modal-kicker">SİSTEM KALİBRASYONU</span>
+              <h2 class="modal-title">AYARLAR</h2>
+            </div>
+            <button type="button" class="ai-comms-close" data-close-settings="true" aria-label="Ayarları Kapat">${ICON_CLOSE}</button>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-group-label">GRAFİK</div>
+            <div class="settings-row">
+              <span>Kalite Seviyesi</span>
+              <div class="seg-group" role="group" aria-label="Grafik Kalitesi">
+                <button type="button" class="seg-btn" data-quality-btn="low">DÜŞÜK</button>
+                <button type="button" class="seg-btn" data-quality-btn="medium">ORTA</button>
+                <button type="button" class="seg-btn" data-quality-btn="high">YÜKSEK</button>
+              </div>
+            </div>
+            <label class="settings-row settings-check">
+              <span>Seçici Bloom Parlaması</span>
+              <input type="checkbox" data-setting="bloomEnabled" />
+            </label>
+            <label class="settings-row settings-check">
+              <span>FPS Sayacını Göster</span>
+              <input type="checkbox" data-setting="showFps" />
+            </label>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-group-label">SES MİKSERİ</div>
+            <label class="settings-row">
+              <span>Ana Ses <em data-val-master="true">85%</em></span>
+              <input type="range" min="0" max="1" step="0.05" data-setting="masterVolume" />
+            </label>
+            <label class="settings-row">
+              <span>Uzay Müziği <em data-val-music="true">45%</em></span>
+              <input type="range" min="0" max="1" step="0.05" data-setting="musicVolume" />
+            </label>
+            <label class="settings-row">
+              <span>Efekt &amp; Motor <em data-val-sfx="true">85%</em></span>
+              <input type="range" min="0" max="1" step="0.05" data-setting="sfxVolume" />
+            </label>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-group-label">UÇUŞ &amp; KONTROL</div>
+            <label class="settings-row">
+              <span>Hassasiyet <em data-val-sens="true">1.00×</em></span>
+              <input type="range" min="0.5" max="1.8" step="0.05" data-setting="sensitivity" />
+            </label>
+            <label class="settings-row">
+              <span>Görüş Açısı (FOV) <em data-val-fov="true">62°</em></span>
+              <input type="range" min="54" max="78" step="1" data-setting="fov" />
+            </label>
+            <label class="settings-row settings-check">
+              <span>Y-Eksenini Ters Çevir</span>
+              <input type="checkbox" data-setting="invertPitch" />
+            </label>
+          </div>
+
+          <div class="panel-modal-footer">
+            <button type="button" class="btn-secondary" data-action="settings-reset">VARSAYILAN</button>
+            <button type="button" class="btn-primary" data-close-settings="true">TAMAM</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- GALACTIC CODEX & ACHIEVEMENTS MODAL -->
+      <div class="modal-backdrop hidden" data-modal-codex="true" role="dialog" aria-modal="true" aria-label="Galaktik Kodeks ve Başarımlar">
+        <div class="modal-card panel-modal-card codex-modal-card">
+          <div class="panel-modal-head">
+            <div>
+              <span class="modal-kicker">KALICI SEYİR DEFTERİ</span>
+              <h2 class="modal-title">GALAKTİK KODEKS</h2>
+            </div>
+            <button type="button" class="ai-comms-close" data-close-codex="true" aria-label="Kodeksi Kapat">${ICON_CLOSE}</button>
+          </div>
+
+          <div class="codex-stats-bar" data-codex-stats="true"></div>
+
+          <div class="codex-tabs" role="tablist">
+            <button type="button" class="seg-btn active" data-codex-tab="planets" role="tab">GEZEGENLER</button>
+            <button type="button" class="seg-btn" data-codex-tab="wonders" role="tab">KADİM ANITLAR</button>
+            <button type="button" class="seg-btn" data-codex-tab="achievements" role="tab">BAŞARIMLAR</button>
+          </div>
+
+          <div class="codex-grid" data-codex-body="true"></div>
         </div>
       </div>
 
@@ -532,6 +677,13 @@ export class HudController {
     this.touchTurnBtnEl = this.root.querySelector('[data-touch-btn="turn"]')!;
 
     this.pauseModalEl = this.root.querySelector('[data-modal-pause]')!;
+    this.settingsModalEl = this.root.querySelector('[data-modal-settings]')!;
+    this.codexModalEl = this.root.querySelector('[data-modal-codex]')!;
+    this.codexBodyEl = this.root.querySelector('[data-codex-body]')!;
+    this.codexStatsEl = this.root.querySelector('[data-codex-stats]')!;
+    this.resumeSaveBtnEl = this.root.querySelector('[data-resume-save]')!;
+    this.fpsBadgeEl = this.root.querySelector('[data-fps-badge]')!;
+    this.achievementToastEl = this.root.querySelector('[data-achievement-toast]')!;
     this.gameoverModalEl = this.root.querySelector('[data-modal-gameover]')!;
     this.gameoverCardEl = this.root.querySelector('[data-gameover-card]')!;
     this.gameoverKickerEl = this.root.querySelector('[data-gameover-kicker]')!;
@@ -633,6 +785,72 @@ export class HudController {
     this.root.querySelector<HTMLButtonElement>('[data-action="gameover-title"]')!.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       this.callbacks.onReturnToTitle();
+    });
+
+    this.resumeSaveBtnEl.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.callbacks.onResumeSavedRun?.();
+    });
+
+    const openSettings = () => {
+      this.setCodexOpen(false);
+      this.setSettingsOpen(true);
+      this.callbacks.onOpenSettings?.();
+    };
+    const openCodex = () => {
+      this.setSettingsOpen(false);
+      this.setCodexOpen(true);
+      this.callbacks.onOpenCodex?.();
+    };
+
+    this.root.querySelector('[data-title-settings]')!.addEventListener('click', openSettings);
+    this.root.querySelector('[data-btn-settings]')!.addEventListener('click', openSettings);
+    this.root.querySelector('[data-action="pause-settings"]')!.addEventListener('click', openSettings);
+
+    this.root.querySelector('[data-title-codex]')!.addEventListener('click', openCodex);
+    this.root.querySelector('[data-btn-codex]')!.addEventListener('click', openCodex);
+    this.root.querySelector('[data-action="pause-codex"]')!.addEventListener('click', openCodex);
+
+    const handleFullscreen = () => this.callbacks.onToggleFullscreen?.();
+    this.root.querySelector('[data-title-fullscreen]')!.addEventListener('click', handleFullscreen);
+    this.root.querySelector('[data-btn-fullscreen]')!.addEventListener('click', handleFullscreen);
+
+    this.root.querySelectorAll('[data-close-settings]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setSettingsOpen(false));
+    });
+    this.root.querySelectorAll('[data-close-codex]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setCodexOpen(false));
+    });
+    this.root.querySelector('[data-action="settings-reset"]')!.addEventListener('click', () => {
+      this.callbacks.onResetSettings?.();
+    });
+
+    this.settingsModalEl.querySelectorAll<HTMLButtonElement>('[data-quality-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const quality = btn.dataset.qualityBtn as GraphicsQuality | undefined;
+        if (quality) this.callbacks.onSettingsChange?.({ quality });
+      });
+    });
+
+    this.settingsModalEl.querySelectorAll<HTMLInputElement>('[data-setting]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const key = input.dataset.setting as keyof GameSettings | undefined;
+        if (!key) return;
+        const val = input.type === 'checkbox' ? input.checked : Number(input.value);
+        this.callbacks.onSettingsChange?.({ [key]: val } as Partial<GameSettings>);
+      });
+    });
+
+    this.codexModalEl.querySelectorAll<HTMLButtonElement>('[data-codex-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.codexTab as 'planets' | 'wonders' | 'achievements' | undefined;
+        if (!tab) return;
+        this.codexTab = tab;
+        this.codexModalEl.querySelectorAll('[data-codex-tab]').forEach((b) => {
+          b.classList.toggle('active', (b as HTMLElement).dataset.codexTab === tab);
+        });
+        if (this.lastProfile) this.renderCodex(this.lastProfile);
+      });
     });
 
     this.bindTouchJoystick();
@@ -1442,10 +1660,149 @@ export class HudController {
     ctx.fill();
   }
 
+  setSavedRunAvailable(saved: SavedRunPayload | null): void {
+    if (!saved) {
+      this.resumeSaveBtnEl.classList.add('hidden');
+      return;
+    }
+    const realmName = getRealmConfig(saved.state.realm).name;
+    const chRoman = getOdysseyChapterDef(saved.odyssey.chapter).roman;
+    this.resumeSaveBtnEl.textContent = `DEVAM ET · BÖLÜM ${chRoman} · ${realmName}`;
+    this.resumeSaveBtnEl.classList.remove('hidden');
+  }
+
+  syncSettings(settings: GameSettings): void {
+    this.settingsModalEl.querySelectorAll<HTMLButtonElement>('[data-quality-btn]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.qualityBtn === settings.quality);
+    });
+    const setCheck = (name: string, val: boolean) => {
+      const el = this.settingsModalEl.querySelector<HTMLInputElement>(`[data-setting="${name}"]`);
+      if (el) el.checked = val;
+    };
+    const setRange = (name: string, val: number) => {
+      const el = this.settingsModalEl.querySelector<HTMLInputElement>(`[data-setting="${name}"]`);
+      if (el) el.value = String(val);
+    };
+    setCheck('bloomEnabled', settings.bloomEnabled);
+    setCheck('showFps', settings.showFps);
+    setCheck('invertPitch', settings.invertPitch);
+    setRange('masterVolume', settings.masterVolume);
+    setRange('musicVolume', settings.musicVolume);
+    setRange('sfxVolume', settings.sfxVolume);
+    setRange('sensitivity', settings.sensitivity);
+    setRange('fov', settings.fov);
+
+    const setText = (sel: string, txt: string) => {
+      const el = this.settingsModalEl.querySelector(sel);
+      if (el) el.textContent = txt;
+    };
+    setText('[data-val-master]', `${Math.round(settings.masterVolume * 100)}%`);
+    setText('[data-val-music]', `${Math.round(settings.musicVolume * 100)}%`);
+    setText('[data-val-sfx]', `${Math.round(settings.sfxVolume * 100)}%`);
+    setText('[data-val-sens]', `${settings.sensitivity.toFixed(2)}×`);
+    setText('[data-val-fov]', `${settings.fov}°`);
+
+    this.fpsBadgeEl.classList.toggle('hidden', !settings.showFps);
+  }
+
+  setFps(fps: number): void {
+    this.fpsBadgeEl.textContent = `${Math.max(0, Math.round(fps))} FPS`;
+  }
+
+  setSettingsOpen(open: boolean): void {
+    this.settingsOpen = open;
+    this.settingsModalEl.classList.toggle('hidden', !open);
+  }
+
+  setCodexOpen(open: boolean): void {
+    this.codexOpen = open;
+    this.codexModalEl.classList.toggle('hidden', !open);
+  }
+
+  isAnyOverlayOpen(): boolean {
+    return this.settingsOpen || this.codexOpen || Boolean(this.activeChoicePrompt);
+  }
+
+  renderCodex(profile: GalacticProfile): void {
+    this.lastProfile = profile;
+    const allWonders = Object.values(REALM_WONDERS).flat();
+    this.codexStatsEl.innerHTML = `
+      <div><small>EN İYİ SKOR</small><strong>${Math.round(profile.bestScore).toLocaleString('tr-TR')}</strong></div>
+      <div><small>GEZEGEN</small><strong>${profile.discoveredPlanets.length}/${ALL_PLANET_CODEX.length}</strong></div>
+      <div><small>ANIT</small><strong>${profile.discoveredWonders.length}/${allWonders.length}</strong></div>
+      <div><small>BAŞARIM</small><strong>${profile.unlockedAchievements.length}/${ACHIEVEMENTS.length}</strong></div>
+      <div><small>ZAFER</small><strong>${profile.victories}/${profile.totalRuns}</strong></div>
+    `;
+
+    if (this.codexTab === 'planets') {
+      const owned = new Set(profile.discoveredPlanets);
+      this.codexBodyEl.innerHTML = ALL_PLANET_CODEX.map((p) => {
+        const found = owned.has(p.name);
+        const realm = getRealmConfig(p.realm);
+        const accent = `#${realm.accentHex.toString(16).padStart(6, '0')}`;
+        return `
+          <div class="codex-item ${found ? 'unlocked' : 'locked'}" style="--item-accent:${accent}">
+            <div class="codex-item-top">
+              <strong>${found ? p.name : '???'}</strong>
+              <span>${realm.name}</span>
+            </div>
+            <p>${found ? p.kindLabel : 'Yörüngeye girerek keşfet.'}</p>
+          </div>`;
+      }).join('');
+      return;
+    }
+
+    if (this.codexTab === 'wonders') {
+      const owned = new Set(profile.discoveredWonders);
+      this.codexBodyEl.innerHTML = allWonders
+        .map((w) => {
+          const found = owned.has(w.key);
+          const accent = `#${w.colorHex.toString(16).padStart(6, '0')}`;
+          return `
+            <div class="codex-item ${found ? 'unlocked' : 'locked'}" style="--item-accent:${accent}">
+              <div class="codex-item-top">
+                <strong>${found ? w.name : 'KADİM ANIT ???'}</strong>
+                <span>${w.realm.toUpperCase()}</span>
+              </div>
+              <p>${found ? w.lore : 'Kozmik Tarayıcı ile tara.'}</p>
+            </div>`;
+        })
+        .join('');
+      return;
+    }
+
+    const ownedAch = new Set(profile.unlockedAchievements);
+    this.codexBodyEl.innerHTML = ACHIEVEMENTS.map((a) => {
+      const found = ownedAch.has(a.id);
+      return `
+        <div class="codex-item ${found ? 'unlocked' : 'locked'}" style="--item-accent:#f5a623">
+          <div class="codex-item-top">
+            <strong>${a.glyph} ${a.title}</strong>
+            <span>${found ? 'AÇILDI' : 'KİLİTLİ'}</span>
+          </div>
+          <p>${a.description}</p>
+        </div>`;
+    }).join('');
+  }
+
+  showAchievementUnlock(def: AchievementDef): void {
+    const glyphEl = this.achievementToastEl.querySelector('[data-ach-glyph]');
+    const titleEl = this.achievementToastEl.querySelector('[data-ach-title]');
+    if (glyphEl) glyphEl.textContent = def.glyph;
+    if (titleEl) titleEl.textContent = def.title;
+    this.achievementToastEl.classList.add('visible');
+    if (this.achievementToastTimer !== null) window.clearTimeout(this.achievementToastTimer);
+    this.achievementToastTimer = window.setTimeout(() => {
+      this.achievementToastEl.classList.remove('visible');
+      this.achievementToastTimer = null;
+    }, 4200);
+  }
+
   dispose(): void {
     if (this.bannerTimer !== null) window.clearTimeout(this.bannerTimer);
     if (this.discoveryTimer !== null) window.clearTimeout(this.discoveryTimer);
     if (this.reticleTimer !== null) window.clearTimeout(this.reticleTimer);
     if (this.warpTimer !== null) window.clearTimeout(this.warpTimer);
+    if (this.achievementToastTimer !== null) window.clearTimeout(this.achievementToastTimer);
   }
 }

@@ -2085,3 +2085,301 @@ body:not([data-state='title']) .site-return-link {
   }
 }
 
+/* ==========================================================================
+   FAZ 1: RESUME, SETTINGS, GALACTIC CODEX, FPS & ACHIEVEMENTS
+   ========================================================================== */
+.hidden {
+  display: none !important;
+}
+
+.btn-emerald-action {
+  appearance: none;
+  border: 1.5px solid #7affd4;
+  background-color: rgba(44, 230, 168, 0.22);
+  color: #dcfff3;
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 13px 20px;
+  cursor: pointer;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.btn-emerald-action:hover {
+  background-color: rgba(44, 230, 168, 0.34);
+  transform: translateY(-1px);
+}
+
+.title-utility-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-utility {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  background: rgba(8, 13, 24, 0.78);
+  border: 1px solid rgba(126, 208, 242, 0.28);
+  color: #c8daef;
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.btn-utility svg {
+  width: 15px;
+  height: 15px;
+}
+
+.btn-utility:hover {
+  border-color: var(--cyan-accent);
+  color: #fff;
+  background: rgba(18, 30, 56, 0.92);
+}
+
+.fps-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  height: 36px;
+  background: rgba(8, 13, 24, 0.86);
+  border: 1px solid rgba(44, 230, 168, 0.45);
+  color: #9bffdf;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.achievement-toast {
+  position: fixed;
+  top: 78px;
+  right: 20px;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  background: rgba(9, 16, 32, 0.94);
+  border: 1px solid rgba(245, 166, 35, 0.72);
+  border-left: 4px solid var(--amber-accent);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+  opacity: 0;
+  transform: translateX(24px);
+  pointer-events: none;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.achievement-toast.visible {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.ach-toast-glyph {
+  font-size: 1.5rem;
+  color: var(--amber-accent);
+}
+
+.ach-toast-kicker {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.64rem;
+  letter-spacing: 0.14em;
+  color: var(--amber-accent);
+}
+
+.ach-toast-title {
+  font-family: var(--font-display);
+  font-size: 0.94rem;
+  letter-spacing: 0.06em;
+  color: #fff;
+}
+
+.panel-modal-card {
+  width: min(560px, 94vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  text-align: left;
+  gap: 16px;
+}
+
+.codex-modal-card {
+  width: min(760px, 95vw);
+}
+
+.panel-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(126, 208, 242, 0.2);
+  padding-bottom: 10px;
+}
+
+.settings-section {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(126, 208, 242, 0.14);
+}
+
+.settings-group-label {
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--cyan-accent);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 0.88rem;
+  color: #d6e4f7;
+}
+
+.settings-row em {
+  font-style: normal;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  color: var(--amber-accent);
+  margin-left: 6px;
+}
+
+.settings-row input[type='range'] {
+  width: min(190px, 46vw);
+  accent-color: var(--cyan-accent);
+}
+
+.settings-check input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--emerald-warp);
+  cursor: pointer;
+}
+
+.seg-group,
+.codex-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.seg-btn {
+  appearance: none;
+  padding: 6px 12px;
+  background: rgba(6, 11, 24, 0.82);
+  border: 1px solid rgba(126, 208, 242, 0.24);
+  color: var(--muted-slate);
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  background: rgba(56, 217, 245, 0.18);
+  border-color: var(--cyan-accent);
+  color: #fff;
+}
+
+.panel-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.codex-stats-bar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(6, 11, 24, 0.72);
+  border: 1px solid rgba(126, 208, 242, 0.18);
+  text-align: center;
+}
+
+.codex-stats-bar small {
+  display: block;
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  color: var(--muted-slate);
+}
+
+.codex-stats-bar strong {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  color: var(--cyan-accent);
+}
+
+.codex-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  max-height: 48vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.codex-item {
+  padding: 11px 13px;
+  background: rgba(6, 11, 24, 0.76);
+  border: 1px solid rgba(126, 208, 242, 0.18);
+  border-left: 3px solid var(--item-accent, var(--cyan-accent));
+}
+
+.codex-item.locked {
+  opacity: 0.56;
+  border-left-color: #3a4c68;
+}
+
+.codex-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.codex-item-top strong {
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  letter-spacing: 0.05em;
+  color: #eef4fc;
+}
+
+.codex-item-top span {
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  color: var(--item-accent, var(--muted-slate));
+}
+
+.codex-item p {
+  margin: 0;
+  font-size: 0.76rem;
+  color: #a9bed8;
+  line-height: 1.4;
+}
+
+@media (max-width: 640px) {
+  .codex-stats-bar {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+

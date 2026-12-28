@@ -36,6 +36,24 @@ export function normalizeJoystickVector(
 
 export type TouchActionName = 'boost' | 'fire' | 'up' | 'down';
 
+export interface GamepadFrameState {
+  connected: boolean;
+  yaw: number;
+  thrust: number;
+  pitch: number;
+  boostHeld: boolean;
+  fireHeld: boolean;
+  fireJustPressed: boolean;
+  quickTurnJustPressed: boolean;
+  pauseJustPressed: boolean;
+}
+
+function applyAxisDeadzone(value: number, deadzone = 0.16): number {
+  if (!Number.isFinite(value) || Math.abs(value) <= deadzone) return 0;
+  const sign = Math.sign(value);
+  return sign * Math.min(1, (Math.abs(value) - deadzone) / (1 - deadzone));
+}
+
 /**
  * Unified keyboard, mouse, & multi-touch input hub with continuous held vs edge-triggered
  * justPressed separation, right-click quick-turn, virtual touch cockpit controls,
@@ -63,6 +81,12 @@ export class InputHub {
   private touchDownHeld = false;
   private touchQuickTurnJustPressed = false;
   private touchDetectedCb: (() => void) | null = null;
+
+  // Gamepad previous-frame button state for edge detection
+  private gpPrevFire = false;
+  private gpPrevQuickTurn = false;
+  private gpPrevPause = false;
+  private gpConnected = false;
 
   private isEditableTarget(target: EventTarget | null): boolean {
     const el = target instanceof HTMLElement ? target : document.activeElement;
@@ -305,6 +329,101 @@ export class InputHub {
       clientY: this.pointerClientY,
       active: this.pointerMoved,
     };
+  }
+
+  pollGamepad(): GamepadFrameState {
+    const empty: GamepadFrameState = {
+      connected: false,
+      yaw: 0,
+      thrust: 0,
+      pitch: 0,
+      boostHeld: false,
+      fireHeld: false,
+      fireJustPressed: false,
+      quickTurnJustPressed: false,
+      pauseJustPressed: false,
+    };
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      this.gpConnected = false;
+      return empty;
+    }
+    const pads = navigator.getGamepads();
+    let pad: Gamepad | null = null;
+    for (let i = 0; i < pads.length; i++) {
+      if (pads[i]?.connected) {
+        pad = pads[i];
+        break;
+      }
+    }
+    if (!pad) {
+      this.gpConnected = false;
+      this.gpPrevFire = false;
+      this.gpPrevQuickTurn = false;
+      this.gpPrevPause = false;
+      return empty;
+    }
+    this.gpConnected = true;
+
+    const btn = (idx: number) => Boolean(pad!.buttons[idx]?.pressed);
+    const val = (idx: number) => pad!.buttons[idx]?.value ?? 0;
+
+    const yaw = applyAxisDeadzone(pad.axes[0] ?? 0);
+    const thrust = -applyAxisDeadzone(pad.axes[1] ?? 0);
+    const pitch = -applyAxisDeadzone(pad.axes[3] ?? 0);
+
+    const boostHeld = val(6) > 0.25 || btn(4);
+    const fireHeld = val(7) > 0.25 || btn(0);
+    const quickTurnHeld = btn(5) || btn(1);
+    const pauseHeld = btn(9);
+
+    const fireJustPressed = fireHeld && !this.gpPrevFire;
+    const quickTurnJustPressed = quickTurnHeld && !this.gpPrevQuickTurn;
+    const pauseJustPressed = pauseHeld && !this.gpPrevPause;
+
+    this.gpPrevFire = fireHeld;
+    this.gpPrevQuickTurn = quickTurnHeld;
+    this.gpPrevPause = pauseHeld;
+
+    return {
+      connected: true,
+      yaw,
+      thrust,
+      pitch,
+      boostHeld,
+      fireHeld,
+      fireJustPressed,
+      quickTurnJustPressed,
+      pauseJustPressed,
+    };
+  }
+
+  isGamepadConnected(): boolean {
+    return this.gpConnected;
+  }
+
+  triggerHaptic(durationMs: number, strong = 0.45, weak = 0.25): void {
+    if (!this.gpConnected || typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    try {
+      const pad = navigator.getGamepads().find((p) => p?.connected) as
+        | (Gamepad & {
+            vibrationActuator?: {
+              playEffect?: (
+                type: string,
+                params: { duration: number; strongMagnitude: number; weakMagnitude: number },
+              ) => Promise<unknown>;
+            };
+          })
+        | undefined;
+      void pad?.vibrationActuator
+        ?.playEffect?.('dual-rumble', {
+          duration: Math.max(15, Math.min(400, durationMs)),
+          strongMagnitude: Math.max(0, Math.min(1, strong)),
+          weakMagnitude: Math.max(0, Math.min(1, weak)),
+        })
+        ?.catch(() => {});
+    } catch {
+      // Ignore unsupported haptic APIs
+    }
   }
 
   endFrame(): void {

@@ -624,4 +624,9 @@ document.addEventListener('DOMContentLoaded', () => {
   initCommsDemo();
   initControlsAndCopy();
   initPlayPrefetch();
+  if ('serviceWorker' in navigator && /^https?:$/.test(window.location.protocol)) {
+    window.addEventListener('load', () => {
+      void navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
 });

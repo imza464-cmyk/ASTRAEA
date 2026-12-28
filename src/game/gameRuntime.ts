@@ -1,11 +1,24 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import type { GraphicsQuality } from './saveSystem';
 
 export interface GameRuntimeOptions {
   antialias: boolean;
   isSoftwareGl: boolean;
   onSelectStart?: () => void;
   onSelectEnd?: () => void;
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
   onUpdate: () => void;
+}
+
+export interface RuntimeGraphicsConfig {
+  quality: GraphicsQuality;
+  bloomEnabled: boolean;
+  fov: number;
 }
 
 export interface GameRuntime {
@@ -13,6 +26,10 @@ export interface GameRuntime {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   getDeltaTime(): number;
+  getFps(): number;
+  isFullscreen(): boolean;
+  toggleFullscreen(): Promise<boolean>;
+  applyGraphicsSettings(config: RuntimeGraphicsConfig): void;
   startXRSession(): Promise<void>;
   stepFrame(dtMs: number): void;
   start(): void;
@@ -45,7 +62,87 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     11000,
   );
 
-  // Wire WebXR controller select events to match xrblocks Script behavior
+  // Lazy selective-bloom EffectComposer (only allocated on hardware WebGL when bloom is enabled)
+  let composer: EffectComposer | null = null;
+  let bloomPass: UnrealBloomPass | null = null;
+  let useBloom = false;
+  let currentQuality: GraphicsQuality = 'high';
+  let contextLost = false;
+
+  const ensureComposer = (strength: number) => {
+    if (!composer) {
+      composer = new EffectComposer(renderer);
+      const renderPass = new RenderPass(scene, camera);
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        strength,
+        0.4,
+        0.78,
+      );
+      const outputPass = new OutputPass();
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+    } else if (bloomPass) {
+      bloomPass.strength = strength;
+    }
+    composer.setSize(window.innerWidth, window.innerHeight);
+    composer.setPixelRatio(renderer.getPixelRatio());
+  };
+
+  const renderScene = () => {
+    if (contextLost) return;
+    if (useBloom && composer && !renderer.xr.isPresenting) {
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
+  };
+
+  const applyGraphicsSettings = (config: RuntimeGraphicsConfig) => {
+    currentQuality = config.quality;
+    const baseDpr = options.isSoftwareGl ? 1 : window.devicePixelRatio || 1;
+    const targetDpr =
+      config.quality === 'low'
+        ? 1
+        : config.quality === 'medium'
+          ? Math.min(baseDpr, 1.5)
+          : Math.min(baseDpr, 2);
+
+    renderer.setPixelRatio(targetDpr);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = !options.isSoftwareGl && config.quality !== 'low';
+
+    if (Math.abs(camera.fov - config.fov) > 0.1) {
+      camera.fov = config.fov;
+      camera.updateProjectionMatrix();
+    }
+
+    const shouldBloom = !options.isSoftwareGl && config.bloomEnabled && config.quality !== 'low';
+    useBloom = shouldBloom;
+    if (shouldBloom) {
+      const strength = config.quality === 'medium' ? 0.3 : 0.42;
+      ensureComposer(strength);
+    }
+  };
+
+  // WebGL context loss recovery
+  const handleContextLost = (e: Event) => {
+    e.preventDefault();
+    contextLost = true;
+    options.onContextLost?.();
+  };
+  const handleContextRestored = () => {
+    contextLost = false;
+    if (useBloom && composer) {
+      composer.setSize(window.innerWidth, window.innerHeight);
+    }
+    options.onContextRestored?.();
+  };
+  canvas.addEventListener('webglcontextlost', handleContextLost, false);
+  canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+
+  // Wire WebXR controller select events
   const controller0 = renderer.xr.getController(0);
   const controller1 = renderer.xr.getController(1);
   const handleSelectStart = () => options.onSelectStart?.();
@@ -61,11 +158,19 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
   scene.add(controller0, controller1);
 
   let currentDt = 0.016;
+  let smoothedFps = 60;
   let lastNow = performance.now();
   let timerId = 0;
   let rafId = 0;
   let scheduled = false;
   let stopped = false;
+
+  const updateFps = (dtMs: number) => {
+    if (dtMs > 0.1) {
+      const inst = 1000 / dtMs;
+      smoothedFps = smoothedFps * 0.9 + Math.min(240, inst) * 0.1;
+    }
+  };
 
   const onResize = () => {
     const w = window.innerWidth;
@@ -73,6 +178,10 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
+    if (composer) {
+      composer.setSize(w, h);
+      composer.setPixelRatio(renderer.getPixelRatio());
+    }
     if (options.isSoftwareGl && !stopped) {
       window.requestAnimationFrame(() => stepFrame(16));
     }
@@ -82,8 +191,29 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
   const stepFrame = (dtMs: number) => {
     if (stopped) return;
     currentDt = Math.max(0.001, Math.min(0.05, dtMs / 1000));
+    updateFps(dtMs);
     options.onUpdate();
-    renderer.render(scene, camera);
+    renderScene();
+  };
+
+  const isFullscreen = (): boolean => {
+    return Boolean(document.fullscreenElement);
+  };
+
+  const toggleFullscreen = async (): Promise<boolean> => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return false;
+      }
+      if (document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+        return true;
+      }
+    } catch {
+      // Ignore fullscreen rejection on restricted platforms
+    }
+    return isFullscreen();
   };
 
   const startXRSession = async (): Promise<void> => {
@@ -97,6 +227,8 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
       camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      if (composer) composer.setSize(window.innerWidth, window.innerHeight);
+      void currentQuality;
     });
     await renderer.xr.setSession(session);
   };
@@ -111,14 +243,13 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
         const dtMs = Math.min(50, Math.max(1, now - lastNow));
         lastNow = now;
         currentDt = dtMs / 1000;
+        updateFps(dtMs);
         options.onUpdate();
-        renderer.render(scene, camera);
+        renderScene();
       });
       return;
     }
 
-    // Software WebGL (SwiftShader / llvmpipe): GPU-fence-paced stepping
-    // so CPU rasterization never starves UI events or captures.
     renderer.setAnimationLoop(null);
 
     const scheduleNext = (delayMs: number) => {
@@ -174,11 +305,14 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     window.clearTimeout(timerId);
     window.cancelAnimationFrame(rafId);
     window.removeEventListener('resize', onResize);
+    canvas.removeEventListener('webglcontextlost', handleContextLost);
+    canvas.removeEventListener('webglcontextrestored', handleContextRestored);
     controller0.removeEventListener('selectstart', handleSelectStart);
     controller1.removeEventListener('selectstart', handleSelectStart);
     controller0.removeEventListener('selectend', handleSelectEnd);
     controller1.removeEventListener('selectend', handleSelectEnd);
     scene.remove(controller0, controller1);
+    composer?.dispose();
     renderer.dispose();
     canvas.remove();
   };
@@ -188,6 +322,10 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     scene,
     camera,
     getDeltaTime: () => currentDt,
+    getFps: () => Math.round(smoothedFps),
+    isFullscreen,
+    toggleFullscreen,
+    applyGraphicsSettings,
     startXRSession,
     stepFrame,
     start,
