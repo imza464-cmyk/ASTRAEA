@@ -1,5 +1,4 @@
-import * as THREE from 'three';
-import * as xb from 'xrblocks';
+import { createGameRuntime } from './game/gameRuntime';
 import { SpaceAdventureScript } from './game/SpaceAdventureScript';
 
 function detectSoftwareWebGL(): boolean {
@@ -17,98 +16,70 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-async function bootstrap(): Promise<void> {
+function dismissBootSplash(): void {
+  const splash = document.getElementById('boot-splash');
+  if (!splash) return;
+  splash.classList.add('hidden');
+  window.setTimeout(() => splash.remove(), 340);
+}
+
+function showWebglFallback(err: unknown): void {
+  dismissBootSplash();
+  const root = document.getElementById('hud-root') ?? document.body;
+  const detail = err instanceof Error ? err.message : String(err);
+  root.innerHTML = `
+    <section style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:#050814;color:#eef4fc;font-family:'Space Grotesk',system-ui,sans-serif;pointer-events:auto;">
+      <div style="max-width:520px;width:100%;padding:28px 30px;background:rgba(11,18,36,0.94);border:1px solid rgba(245,166,35,0.55);border-left:4px solid #f5a623;box-shadow:0 24px 64px rgba(0,0,0,0.65);">
+        <div style="font-family:'Chakra Petch',sans-serif;font-size:0.75rem;letter-spacing:0.16em;color:#f5a623;margin-bottom:8px;">◈ WEBGL BAĞLAMI KULLANILAMIYOR</div>
+        <h1 style="font-family:'Chakra Petch',sans-serif;font-size:1.45rem;margin:0 0 12px;letter-spacing:0.06em;">3D Motor Başlatılamadı</h1>
+        <p style="margin:0 0 14px;color:#c2d2e8;font-size:0.95rem;line-height:1.55;">
+          Bu tarayıcı penceresinde donanım hızlandırma veya <strong>WebGL</strong> devre dışı görünüyor.
+          ASTRAEA: Kozmik Odise’yi oynamak için lütfen bağlantıyı güncel bir <strong>Chrome, Edge, Firefox veya Safari</strong> penceresinde aç.
+        </p>
+        <p style="margin:0 0 20px;color:#7f96b8;font-family:ui-monospace,monospace;font-size:0.76rem;word-break:break-word;">${detail.replace(/</g, '&lt;')}</p>
+        <a href="./index.html" style="display:inline-flex;align-items:center;gap:8px;padding:11px 20px;background:#f5a623;color:#070b14;font-family:'Chakra Petch',sans-serif;font-weight:700;font-size:0.86rem;letter-spacing:0.1em;text-transform:uppercase;text-decoration:none;">← ASTRAEA Ana Sayfaya Dön</a>
+      </div>
+    </section>
+  `;
+}
+
+function bootstrap(): void {
   const isSoftwareGl = detectSoftwareWebGL();
   const params = new URLSearchParams(window.location.search);
   const autostart = params.get('autostart') === '1';
   const initialMode = params.get('mode') === 'combat' ? 'combat' : 'explore';
 
-  const options = new xb.Options();
-  options.enableVR();
-  options.enableSimulator = false;
-  options.xrButton.enabled = false;
-  options.antialias = !isSoftwareGl;
-  options.reticles.enabled = false;
-  options.controllers.visualizeRays = false;
-  options.camera.near = 0.15;
-  options.camera.far = 1400;
-  options.setAppTitle('ASTRAEA: Kozmik Odise');
-  options.setAppDescription(
-    'Derin uzayda antik yıldız kalıntılarını keşfet ve sıçrama kapılarından geç.',
-  );
+  let adventure: SpaceAdventureScript | null = null;
 
-  const adventure = new SpaceAdventureScript(isSoftwareGl, autostart, initialMode);
-  xb.add(adventure);
-  await xb.init(options);
+  try {
+    const runtime = createGameRuntime({
+      antialias: !isSoftwareGl,
+      isSoftwareGl,
+      onSelectStart: () => adventure?.onSelectStart(),
+      onSelectEnd: () => adventure?.onSelectEnd(),
+      onUpdate: () => adventure?.update(),
+    });
 
-  // On software WebGL (SwiftShader / llvmpipe), replace the back-to-back rAF loop
-  // with GPU-fence-paced afterDraw() stepping so CPU rasterization never starves
-  // UI events or headless captures, while keeping the exact same scene and logic.
-  if (isSoftwareGl && xb.core.renderer instanceof THREE.WebGLRenderer) {
-    const renderer = xb.core.renderer;
-    renderer.setAnimationLoop(null);
+    adventure = new SpaceAdventureScript(runtime, isSoftwareGl, autostart, initialMode);
+    runtime.scene.add(adventure);
+    adventure.init();
 
-    let lastTime = performance.now();
-    let timerId = 0;
-    let rafId = 0;
-    let scheduled = false;
-
-    const scheduleNext = (delayMs: number) => {
-      if (scheduled) return;
-      scheduled = true;
-      timerId = window.setTimeout(() => {
-        rafId = window.requestAnimationFrame(() => {
-          scheduled = false;
-          tick();
-        });
-      }, delayMs);
-    };
-
-    const afterDraw = () => {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      if (typeof gl.fenceSync === 'function') {
-        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        gl.flush();
-        const poll = () => {
-          const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
-          if (state === gl.UNSIGNALED) {
-            timerId = window.setTimeout(poll, 5);
-          } else {
-            if (sync) gl.deleteSync(sync);
-            scheduleNext(45);
-          }
-        };
-        timerId = window.setTimeout(poll, 5);
-      } else {
-        scheduleNext(45);
-      }
-    };
-
-    const tick = () => {
-      const now = performance.now();
-      const dtMs = Math.min(50, Math.max(16, now - lastTime));
-      lastTime = now;
-      xb.core.stepFrame(dtMs);
-      afterDraw();
-    };
-
-    const onResize = () => {
-      window.requestAnimationFrame(() => {
-        xb.core.stepFrame(16);
-      });
-    };
-    window.addEventListener('resize', onResize);
-
-    window.requestAnimationFrame(tick);
+    // Render first frame before dismissing splash so the title vista appears instantaneously
+    runtime.stepFrame(16);
+    dismissBootSplash();
+    runtime.start();
 
     window.addEventListener('beforeunload', () => {
-      window.clearTimeout(timerId);
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', onResize);
+      adventure?.dispose();
+      runtime.dispose();
     });
+  } catch (err) {
+    showWebglFallback(err);
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  void bootstrap();
-});
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootstrap);
+} else {
+  bootstrap();
+}

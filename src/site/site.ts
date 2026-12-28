@@ -599,6 +599,22 @@ function initControlsAndCopy(): void {
   });
 }
 
+function initPlayPrefetch(): void {
+  let prefetched = false;
+  const trigger = () => {
+    if (prefetched) return;
+    prefetched = true;
+    const link = document.createElement('link');
+    link.rel = 'prefetch';
+    link.href = './play.html';
+    document.head.appendChild(link);
+  };
+  document.querySelectorAll<HTMLAnchorElement>('a[href^="./play.html"]').forEach((a) => {
+    a.addEventListener('pointerenter', trigger, { once: true });
+    a.addEventListener('focus', trigger, { once: true });
+  });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   initStarfield();
   initChrome();
@@ -607,4 +623,5 @@ document.addEventListener('DOMContentLoaded', () => {
   initOdyssey();
   initCommsDemo();
   initControlsAndCopy();
+  initPlayPrefetch();
 });

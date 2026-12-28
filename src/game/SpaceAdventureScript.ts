@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import * as xb from 'xrblocks';
+import type { GameRuntime } from './gameRuntime';
 import { HudController, type RadarBlip } from './hudController';
 import { InputHub } from './inputHub';
 import { ParticlePool } from './particlePool';
@@ -212,7 +212,8 @@ function hexToCss(hex: number): string {
   return `#${hex.toString(16).padStart(6, '0')}`;
 }
 
-export class SpaceAdventureScript extends xb.Script {
+export class SpaceAdventureScript extends THREE.Object3D {
+  private readonly runtime: GameRuntime;
   private readonly isSoftwareGl: boolean;
   private readonly autostart: boolean;
 
@@ -242,8 +243,11 @@ export class SpaceAdventureScript extends xb.Script {
   private hemiLight!: THREE.HemisphereLight;
   private solarKeyLight!: THREE.DirectionalLight;
 
-  // Cached multi-planet Milky Way star systems per realm (6-7 explorable planets & moons each)
-  private solarSystems!: Record<RealmId, RealmSolarSystem>;
+  // Cached multi-planet Milky Way star systems per realm (lazy-loaded on demand / idle)
+  private readonly solarSystems: Partial<Record<RealmId, RealmSolarSystem>> = {};
+  private maxAniso = 1;
+  private warmTimerId: number | null = null;
+  private disposed = false;
   private lastVisitedPlanetName = '';
 
   // Dynamic per-realm geometry & portals
@@ -309,11 +313,13 @@ export class SpaceAdventureScript extends xb.Script {
   private readonly camCurrentLook = new THREE.Vector3(0, 0, -10);
 
   constructor(
+    runtime: GameRuntime,
     isSoftwareGl: boolean,
     autostart: boolean,
     initialMode: GameMode = 'explore',
   ) {
     super();
+    this.runtime = runtime;
     this.isSoftwareGl = isSoftwareGl;
     this.autostart = autostart;
 
@@ -327,10 +333,38 @@ export class SpaceAdventureScript extends xb.Script {
     this.state = createInitialRunState(savedBest, initialMode);
   }
 
+  private ensureSolarSystem(realmId: RealmId): RealmSolarSystem {
+    let sys = this.solarSystems[realmId];
+    if (!sys) {
+      sys = createRealmSolarSystem(realmId, this.maxAniso, this.hullBumpTex);
+      sys.group.visible = realmId === this.state.realm;
+      this.solarSystems[realmId] = sys;
+      this.add(sys.group);
+    }
+    return sys;
+  }
+
+  private scheduleSolarSystemWarmup(): void {
+    const queue: RealmId[] = ['crystal', 'forge', 'citadel'];
+    const warmNext = () => {
+      this.warmTimerId = null;
+      if (this.disposed) return;
+      const nextId = queue.shift();
+      if (!nextId) return;
+      if (!this.solarSystems[nextId]) {
+        this.ensureSolarSystem(nextId);
+      }
+      if (queue.length > 0) {
+        this.warmTimerId = window.setTimeout(warmNext, 1800);
+      }
+    };
+    this.warmTimerId = window.setTimeout(warmNext, 2500);
+  }
+
   init(): void {
-    const renderer = xb.core.renderer as THREE.WebGLRenderer;
-    const scene = xb.core.scene;
-    const camera = xb.core.camera;
+    const renderer = this.runtime.renderer;
+    const scene = this.runtime.scene;
+    const camera = this.runtime.camera;
 
     // 1. Studio PBR color pipeline & software-WebGL cost guard
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -377,11 +411,12 @@ export class SpaceAdventureScript extends xb.Script {
     this.add(rimLight);
 
     // 3. Procedural textures (zero external files)
-    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    this.hullBumpTex = createHullBumpTexture(maxAniso);
-    this.asteroidBumpTex = createAsteroidBumpTexture(maxAniso);
+    this.maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    this.hullBumpTex = createHullBumpTexture(this.maxAniso);
+    this.asteroidBumpTex = createAsteroidBumpTexture(this.maxAniso);
 
-    // 4. Infinite 7800m Milky Way panorama, 7200 spectral stars, GPU-wrapped space dust & 4 Star Systems
+    // 4. Infinite 7800m Milky Way panorama, 7200 spectral stars, GPU-wrapped space dust
+    // Create only Helios synchronously for instant first frame; warm remaining realms during idle.
     this.nebulaDome = createNebulaSkyDome();
     this.add(this.nebulaDome);
 
@@ -391,21 +426,8 @@ export class SpaceAdventureScript extends xb.Script {
     this.spaceDust = createSpaceDustField(900);
     this.add(this.spaceDust);
 
-    const heliosSys = createRealmSolarSystem('helios', maxAniso, this.hullBumpTex);
-    const crystalSys = createRealmSolarSystem('crystal', maxAniso, this.hullBumpTex);
-    const forgeSys = createRealmSolarSystem('forge', maxAniso, this.hullBumpTex);
-    const citadelSys = createRealmSolarSystem('citadel', maxAniso, this.hullBumpTex);
-    crystalSys.group.visible = false;
-    forgeSys.group.visible = false;
-    citadelSys.group.visible = false;
-
-    this.solarSystems = {
-      helios: heliosSys,
-      crystal: crystalSys,
-      forge: forgeSys,
-      citadel: citadelSys,
-    };
-    this.add(heliosSys.group, crystalSys.group, forgeSys.group, citadelSys.group);
+    this.ensureSolarSystem('helios');
+    this.scheduleSolarSystemWarmup();
 
     // 5. Hero composite starship, cosmic scanner pulse, & particle pool
     this.shipRig = createPlayerStarship(this.hullBumpTex);
@@ -449,7 +471,7 @@ export class SpaceAdventureScript extends xb.Script {
         if (open) this.input.clearAll();
       },
       onEnterXR: () => {
-        void xb.core.webXRSessionManager?.startSession?.();
+        void this.runtime.startXRSession();
       },
     });
     this.hud.syncOdyssey(this.odyssey, this.state.mode);
@@ -565,8 +587,8 @@ export class SpaceAdventureScript extends xb.Script {
       );
     }
 
-    const camera = xb.core.camera;
-    if (!xb.core.renderer.xr.isPresenting) {
+    const camera = this.runtime.camera;
+    if (!this.runtime.renderer.xr.isPresenting) {
       camera.position.set(0, 3.6, 10.4);
       this.camCurrentLook.set(0, 0.6, -24);
       camera.lookAt(this.camCurrentLook);
@@ -738,7 +760,7 @@ export class SpaceAdventureScript extends xb.Script {
     this.lastVisitedPlanetName = '';
 
     const cfg = getRealmConfig(realmId);
-    const scene = xb.core.scene;
+    const scene = this.runtime.scene;
 
     // 1. Transform sky dome, lighting, fog, and cosmic landmark to this realm's identity
     const nebulaMat = this.nebulaDome.material as THREE.ShaderMaterial;
@@ -754,14 +776,14 @@ export class SpaceAdventureScript extends xb.Script {
     this.hemiLight.color.setHex(cfg.hemiSkyHex);
     this.solarKeyLight.color.setHex(cfg.keyLightHex);
 
-    // Toggle visible multi-planet solar system & align primary starlight direction
-    (Object.keys(this.solarSystems) as RealmId[]).forEach((id) => {
-      this.solarSystems[id].group.visible = id === realmId;
-    });
-    const activeSolar = this.solarSystems[realmId];
-    if (activeSolar) {
-      this.solarKeyLight.position.copy(activeSolar.sunDirection).multiplyScalar(110);
-    }
+    // Ensure target solar system is built, toggle visibility & align primary starlight direction
+    const activeSolar = this.ensureSolarSystem(realmId);
+    (Object.entries(this.solarSystems) as [RealmId, RealmSolarSystem | undefined][]).forEach(
+      ([id, sys]) => {
+        if (sys) sys.group.visible = id === realmId;
+      },
+    );
+    this.solarKeyLight.position.copy(activeSolar.sunDirection).multiplyScalar(110);
 
     // 2. Build all active Realm Warp Portals (+ Grand Ascent Core in Citadel)
     const avoidPositions: THREE.Vector3[] = [];
@@ -934,7 +956,7 @@ export class SpaceAdventureScript extends xb.Script {
   }
 
   update(): void {
-    const rawDt = xb.getDeltaTime();
+    const rawDt = this.runtime.getDeltaTime();
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     this.elapsedClock += dt;
 
@@ -1166,8 +1188,8 @@ export class SpaceAdventureScript extends xb.Script {
   }
 
   private positionTitleCamera(t: number): void {
-    const camera = xb.core.camera;
-    if (xb.core.renderer.xr.isPresenting) return;
+    const camera = this.runtime.camera;
+    if (this.runtime.renderer.xr.isPresenting) return;
     // Heroic 3/4 flagship framing: Vanguard Cruiser, Ringed Gas Giant, Ocean Exoplanet,
     // and Radiant Sun span the cosmic vista while keeping the left side crisp for ASTRAEA.
     camera.position.set(
@@ -1387,7 +1409,7 @@ export class SpaceAdventureScript extends xb.Script {
   }
 
   private updateAimAndReticle(): void {
-    const camera = xb.core.camera;
+    const camera = this.runtime.camera;
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     const ptr = this.input.getPointerNdc();
@@ -2122,10 +2144,10 @@ export class SpaceAdventureScript extends xb.Script {
       this.hud.syncState(this.state);
       this.renderRadar();
 
-      if (!xb.core.renderer.xr.isPresenting) {
-        xb.core.camera.position.set(0, 3.6, 32.5);
+      if (!this.runtime.renderer.xr.isPresenting) {
+        this.runtime.camera.position.set(0, 3.6, 32.5);
         this.camCurrentLook.set(0, 0.6, -12);
-        xb.core.camera.lookAt(this.camCurrentLook);
+        this.runtime.camera.lookAt(this.camCurrentLook);
       }
 
       const destCfg = getRealmConfig(portal.targetRealm);
@@ -2155,8 +2177,8 @@ export class SpaceAdventureScript extends xb.Script {
   }
 
   private updateChaseCamera(dt: number, boostActive: boolean): void {
-    const camera = xb.core.camera;
-    if (xb.core.renderer.xr.isPresenting) return;
+    const camera = this.runtime.camera;
+    if (this.runtime.renderer.xr.isPresenting) return;
 
     const targetFov = boostActive ? 80 : 62;
     if (Math.abs(camera.fov - targetFov) > 0.05) {
@@ -2712,7 +2734,12 @@ export class SpaceAdventureScript extends xb.Script {
     }
   }
 
-  override dispose(): void {
+  dispose(): void {
+    this.disposed = true;
+    if (this.warmTimerId !== null) {
+      window.clearTimeout(this.warmTimerId);
+      this.warmTimerId = null;
+    }
     this.input.detach();
     this.hud?.dispose();
     this.particles.dispose();
@@ -2722,8 +2749,8 @@ export class SpaceAdventureScript extends xb.Script {
       this.scannerPulse.mesh.geometry.dispose();
       this.scannerPulse.material.dispose();
     }
-    if (this.solarSystems) {
-      for (const sys of Object.values(this.solarSystems)) {
+    for (const sys of Object.values(this.solarSystems)) {
+      if (sys) {
         this.remove(sys.group);
         disposeRealmSolarSystem(sys);
       }

@@ -27,8 +27,75 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/src/index.css" />
+    <style>
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: radial-gradient(ellipse 70% 60% at 50% 45%, #0d1b38 0%, #050814 75%);
+        color: #eef4fc;
+        font-family: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
+        transition: opacity 280ms ease, visibility 280ms ease;
+      }
+      #boot-splash.hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      #boot-splash svg {
+        width: 68px;
+        height: 68px;
+        animation: boot-spin 12s linear infinite;
+      }
+      #boot-splash .boot-title {
+        font-size: 1.55rem;
+        font-weight: 700;
+        letter-spacing: 0.28em;
+      }
+      #boot-splash .boot-sub {
+        font-size: 0.78rem;
+        letter-spacing: 0.2em;
+        color: #94a8c4;
+      }
+      #boot-splash .boot-bar {
+        width: min(240px, 68vw);
+        height: 3px;
+        background: rgba(56, 217, 245, 0.16);
+        overflow: hidden;
+      }
+      #boot-splash .boot-bar span {
+        display: block;
+        width: 45%;
+        height: 100%;
+        background: linear-gradient(90deg, #38d9f5, #f5a623);
+        animation: boot-slide 1.15s ease-in-out infinite;
+      }
+      @keyframes boot-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      @keyframes boot-slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(240%); }
+      }
+    </style>
   </head>
   <body data-state="title" data-sector="1" data-score="0" data-hp="5" data-relics="0">
+    <div id="boot-splash" role="status" aria-live="polite">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="24" fill="none" stroke="#38d9f5" stroke-width="2" stroke-dasharray="7 5" />
+        <polygon points="32,6 39,25 58,32 39,39 32,58 25,39 6,32 25,25" fill="#f5a623" stroke="#ffe5ad" stroke-width="1.4" />
+        <circle cx="32" cy="32" r="5" fill="#050814" stroke="#ffe5ad" stroke-width="2" />
+      </svg>
+      <div class="boot-title">ASTRAEA</div>
+      <div class="boot-sub">KOZMİK MOTOR BAŞLATILIYOR...</div>
+      <div class="boot-bar"><span></span></div>
+    </div>
     <div id="hud-root"></div>
     <script type="module" src="/src/index.ts"></script>
   </body>
