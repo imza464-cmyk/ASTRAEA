@@ -2600,3 +2600,204 @@ export function createBossMesh(
     baseEmissiveColors,
   };
 }
+
+/**
+ * Generates a procedural cosmic PMREM environment texture so metallic hulls,
+ * enemy armor, star gates, and boss rings catch rich cinematic nebula & solar reflections.
+ */
+export function createSpaceEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x060b1c);
+
+  // Warm solar reflection disc
+  const sunPanel = new THREE.Mesh(
+    new THREE.SphereGeometry(6, 16, 12),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.85, 1.15) }),
+  );
+  sunPanel.position.set(22, 16, -18);
+  envScene.add(sunPanel);
+
+  // Cool cyan galactic horizon strip
+  const cyanStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(42, 9),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.32, 1.15, 1.65),
+      side: THREE.DoubleSide,
+    }),
+  );
+  cyanStrip.position.set(-20, 4, 14);
+  cyanStrip.lookAt(0, 0, 0);
+  envScene.add(cyanStrip);
+
+  // Violet-magenta nebula bounce strip
+  const nebulaStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(36, 10),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.95, 0.34, 1.25),
+      side: THREE.DoubleSide,
+    }),
+  );
+  nebulaStrip.position.set(14, -14, 18);
+  nebulaStrip.lookAt(0, 0, 0);
+  envScene.add(nebulaStrip);
+
+  // Subtle rim highlight overhead
+  const zenithStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(28, 6),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.55, 0.78, 1.35),
+      side: THREE.DoubleSide,
+    }),
+  );
+  zenithStrip.position.set(0, 24, 0);
+  zenithStrip.rotation.x = Math.PI * 0.5;
+  envScene.add(zenithStrip);
+
+  const rt = pmrem.fromScene(envScene, 0.04);
+  pmrem.dispose();
+  envScene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+      else obj.material.dispose();
+    }
+  });
+  return rt.texture;
+}
+
+export interface WarpSpeedLinesRig {
+  lines: THREE.LineSegments;
+  material: THREE.LineBasicMaterial;
+}
+
+/**
+ * Cinematic hyper-boost star-streak tunnel attached around the player ship.
+ */
+export function createWarpSpeedLines(count = 140): WarpSpeedLinesRig {
+  const positions = new Float32Array(count * 2 * 3);
+  let seed = 7731;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < count; i++) {
+    const angle = rand() * Math.PI * 2;
+    const radius = 6.5 + rand() * 19.0;
+    const z = -8 - rand() * 58;
+    const len = 4.5 + rand() * 9.5;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    const idx = i * 6;
+    positions[idx] = x;
+    positions[idx + 1] = y;
+    positions[idx + 2] = z;
+    positions[idx + 3] = x;
+    positions[idx + 4] = y;
+    positions[idx + 5] = z + len;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const material = new THREE.LineBasicMaterial({
+    color: 0x7aeaff,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const lines = new THREE.LineSegments(geo, material);
+  lines.frustumCulled = false;
+  lines.name = 'WarpSpeedLines';
+  return { lines, material };
+}
+
+/**
+ * Sleek glowing proton torpedo for player homing missile salvos.
+ */
+export function createHomingMissileMesh(): THREE.Group {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.ConeGeometry(0.28, 1.9, 8),
+    new THREE.MeshStandardMaterial({
+      color: 0xffe4b8,
+      emissive: 0xff7b29,
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+      metalness: 0.7,
+    }),
+  );
+  body.rotation.x = -Math.PI * 0.5;
+  group.add(body);
+
+  const glow = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 10, 8),
+    new THREE.MeshBasicMaterial({
+      color: 0xffaa44,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  glow.position.z = 0.85;
+  group.add(glow);
+  return group;
+}
+
+/**
+ * Expanding additive shockwave ring for explosions and EMP Nova blasts.
+ */
+export function createShockwaveRingMesh(hexColor: number): THREE.Mesh {
+  const geo = new THREE.RingGeometry(0.76, 1.0, 36);
+  const mat = new THREE.MeshBasicMaterial({
+    color: hexColor,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = Math.PI * 0.5;
+  return mesh;
+}
+
+/**
+ * Floating 3D combat loot capsule (Repair / Overdrive / Missile Reload).
+ */
+export function createCombatLootMesh(kind: 'repair' | 'overdrive' | 'missile'): THREE.Group {
+  const palette =
+    kind === 'repair'
+      ? { core: 0x3bf09c, ring: 0x8dffca }
+      : kind === 'overdrive'
+        ? { core: 0xffcf40, ring: 0xfff0a8 }
+        : { core: 0xff7b36, ring: 0xffba85 };
+
+  const group = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.95, 0),
+    new THREE.MeshStandardMaterial({
+      color: palette.core,
+      emissive: palette.core,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+      metalness: 0.5,
+    }),
+  );
+  group.add(core);
+
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(1.55, 0.11, 8, 28),
+    new THREE.MeshBasicMaterial({
+      color: palette.ring,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  group.add(halo);
+  return group;
+}

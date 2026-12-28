@@ -28,6 +28,7 @@ import {
   type ShipSkinId,
   type UpgradeId,
 } from './hangarSystem';
+import type { CombatAbilitiesState } from './combatSystem';
 
 import {
   getOdysseyBranchDef,
@@ -223,6 +224,17 @@ export class HudController {
   private bossHudEl!: HTMLElement;
   private bossNameEl!: HTMLElement;
   private bossPhaseEl!: HTMLElement;
+  private damageVignetteEl!: HTMLElement;
+  private damageVignetteTimer: number | null = null;
+  private targetLockEl!: HTMLElement;
+  private targetLockNameEl!: HTMLElement;
+  private targetLockDistEl!: HTMLElement;
+  private targetLockFillEl!: HTMLElement;
+  private combatAbilitiesEl!: HTMLElement;
+  private abilityMissileEl!: HTMLElement;
+  private abilityEmpEl!: HTMLElement;
+  private abilityRollEl!: HTMLElement;
+  private abilityOverdriveEl!: HTMLElement;
   private bossFillEl!: HTMLElement;
   private bossHpTextEl!: HTMLElement;
   private photoBarEl!: HTMLElement;
@@ -523,6 +535,33 @@ export class HudController {
         <div class="hud-radar-wrap">
           <canvas class="hud-radar-canvas" width="112" height="112" data-radar="true" aria-label="Galaksi Radarı"></canvas>
           <span class="hud-radar-caption">GALAKSİ RADARI</span>
+        </div>
+
+        <div class="damage-vignette" data-damage-vignette="true" aria-hidden="true"></div>
+
+        <div class="target-lock-hud hidden" data-target-lock-hud="true" aria-hidden="true">
+          <div class="target-lock-head">
+            <span class="target-lock-name" data-target-lock-name="true">HEDEF</span>
+            <span class="target-lock-dist" data-target-lock-dist="true">42m</span>
+          </div>
+          <div class="target-lock-track">
+            <div class="target-lock-fill" data-target-lock-fill="true"></div>
+          </div>
+        </div>
+
+        <div class="combat-abilities-bar hidden" data-combat-abilities="true" aria-label="Savaş Sistemleri">
+          <div class="ability-chip ready" data-ability-missile="true">
+            <kbd>Z</kbd><span>FÜZE</span><strong>3/3</strong>
+          </div>
+          <div class="ability-chip ready" data-ability-emp="true">
+            <kbd>T</kbd><span>EMP</span><strong>HAZIR</strong>
+          </div>
+          <div class="ability-chip ready" data-ability-roll="true">
+            <kbd>X</kbd><span>TAKLA</span><strong>HAZIR</strong>
+          </div>
+          <div class="ability-chip overdrive hidden" data-ability-overdrive="true">
+            <span>⚡ AŞIRI YÜK</span><strong>8s</strong>
+          </div>
         </div>
 
         <div class="hud-reticle" data-reticle="true" aria-hidden="true">
@@ -896,6 +935,16 @@ export class HudController {
     this.bossHudEl = this.root.querySelector('[data-boss-hud]')!;
     this.bossNameEl = this.root.querySelector('[data-boss-name]')!;
     this.bossPhaseEl = this.root.querySelector('[data-boss-phase]')!;
+    this.damageVignetteEl = this.root.querySelector('[data-damage-vignette]')!;
+    this.targetLockEl = this.root.querySelector('[data-target-lock-hud]')!;
+    this.targetLockNameEl = this.root.querySelector('[data-target-lock-name]')!;
+    this.targetLockDistEl = this.root.querySelector('[data-target-lock-dist]')!;
+    this.targetLockFillEl = this.root.querySelector('[data-target-lock-fill]')!;
+    this.combatAbilitiesEl = this.root.querySelector('[data-combat-abilities]')!;
+    this.abilityMissileEl = this.root.querySelector('[data-ability-missile]')!;
+    this.abilityEmpEl = this.root.querySelector('[data-ability-emp]')!;
+    this.abilityRollEl = this.root.querySelector('[data-ability-roll]')!;
+    this.abilityOverdriveEl = this.root.querySelector('[data-ability-overdrive]')!;
     this.bossFillEl = this.root.querySelector('[data-boss-fill]')!;
     this.bossHpTextEl = this.root.querySelector('[data-boss-hp-text]')!;
     this.photoBarEl = this.root.querySelector('[data-photo-bar]')!;
@@ -1377,7 +1426,7 @@ export class HudController {
     } else {
       this.titleControlsHintEl.textContent = isExplore
         ? 'WASD / Oklar Uçuş · Space Kozmik Tarama · Shift Hiper-İtki · G ASTRAEA-IX Gemini Kaptan'
-        : 'WASD / Oklar Uçuş · Fare Nişan · Space Ateş · Shift İtki · G ASTRAEA-IX Gemini Kaptan';
+        : 'WASD Uçuş · Space Plazma · Z Füze · T EMP · X Takla · Shift İtki';
     }
   }
 
@@ -2194,6 +2243,67 @@ export class HudController {
     const pct = Math.max(0, Math.min(100, (boss.hp / Math.max(1, boss.maxHp)) * 100));
     this.bossFillEl.style.width = `${pct.toFixed(1)}%`;
     this.bossHpTextEl.textContent = `${Math.max(0, Math.ceil(boss.hp))}/${boss.maxHp}`;
+  }
+
+  triggerDamageVignette(): void {
+    this.damageVignetteEl.classList.remove('active');
+    void this.damageVignetteEl.offsetWidth;
+    this.damageVignetteEl.classList.add('active');
+    if (this.damageVignetteTimer !== null) window.clearTimeout(this.damageVignetteTimer);
+    this.damageVignetteTimer = window.setTimeout(() => {
+      this.damageVignetteEl.classList.remove('active');
+    }, 340);
+  }
+
+  syncTargetLock(
+    target: { name: string; hp: number; maxHp: number; distance: number; stunned: boolean } | null,
+  ): void {
+    if (!target) {
+      this.targetLockEl.classList.add('hidden');
+      return;
+    }
+    this.targetLockEl.classList.remove('hidden');
+    this.targetLockNameEl.textContent = target.stunned ? `⚡ ${target.name}` : target.name;
+    this.targetLockDistEl.textContent = `${Math.round(target.distance)}m`;
+    const pct = Math.max(0, Math.min(100, (target.hp / Math.max(1, target.maxHp)) * 100));
+    this.targetLockFillEl.style.width = `${pct.toFixed(1)}%`;
+  }
+
+  syncCombatAbilities(visible: boolean, st: CombatAbilitiesState): void {
+    if (!visible) {
+      this.combatAbilitiesEl.classList.add('hidden');
+      return;
+    }
+    this.combatAbilitiesEl.classList.remove('hidden');
+
+    const mReady = st.missileCharges > 0;
+    this.abilityMissileEl.classList.toggle('ready', mReady);
+    this.abilityMissileEl.classList.toggle('cooling', !mReady);
+    const mVal = this.abilityMissileEl.querySelector('strong');
+    if (mVal) {
+      mVal.textContent = mReady
+        ? `${st.missileCharges}/${st.maxMissileCharges}`
+        : `${Math.ceil(st.missileRechargeDuration - st.missileRechargeTimer)}s`;
+    }
+
+    const eReady = st.empCooldown <= 0.05;
+    this.abilityEmpEl.classList.toggle('ready', eReady);
+    this.abilityEmpEl.classList.toggle('cooling', !eReady);
+    const eVal = this.abilityEmpEl.querySelector('strong');
+    if (eVal) eVal.textContent = eReady ? 'HAZIR' : `${Math.ceil(st.empCooldown)}s`;
+
+    const rReady = st.rollCooldown <= 0.05;
+    this.abilityRollEl.classList.toggle('ready', rReady);
+    this.abilityRollEl.classList.toggle('cooling', !rReady);
+    const rVal = this.abilityRollEl.querySelector('strong');
+    if (rVal) rVal.textContent = rReady ? 'HAZIR' : `${st.rollCooldown.toFixed(1)}s`;
+
+    const ovActive = st.overdriveTimer > 0.05;
+    this.abilityOverdriveEl.classList.toggle('hidden', !ovActive);
+    if (ovActive) {
+      const ovVal = this.abilityOverdriveEl.querySelector('strong');
+      if (ovVal) ovVal.textContent = `${Math.ceil(st.overdriveTimer)}s`;
+    }
   }
 
   syncCosmicEvent(

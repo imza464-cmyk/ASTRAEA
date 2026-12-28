@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "node --test src/game/spaceRules.test.ts src/game/odysseyStory.test.ts src/game/saveSystem.test.ts src/game/hangarSystem.test.ts src/game/cosmicEvents.test.ts src/server/odysseyGuards.test.ts src/server/liveUniverseStore.test.ts"
+    "test": "node --test src/game/spaceRules.test.ts src/game/odysseyStory.test.ts src/game/saveSystem.test.ts src/game/hangarSystem.test.ts src/game/cosmicEvents.test.ts src/game/combatSystem.test.ts src/server/odysseyGuards.test.ts src/server/liveUniverseStore.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",

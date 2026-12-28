@@ -2929,6 +2929,142 @@ body[data-photo='on'] .achievement-toast {
   }
 }
 
+/* ── Combat Enhancements: Damage Vignette, Target Lock HUD & Tactical Ability Bar ── */
+.damage-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 54%, rgba(255, 48, 86, 0.56) 100%);
+  transition: opacity 260ms ease-out;
+}
+.damage-vignette.active {
+  opacity: 1;
+  transition: opacity 45ms ease-in;
+}
+
+.target-lock-hud {
+  position: fixed;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 210px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(8, 14, 30, 0.78);
+  border: 1px solid rgba(255, 110, 96, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 20;
+}
+.target-lock-hud.hidden {
+  display: none;
+}
+.target-lock-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffd0c6;
+  margin-bottom: 5px;
+}
+.target-lock-dist {
+  color: #8de8ff;
+}
+.target-lock-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.target-lock-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #ff4d6d, #ff9d42);
+  transition: width 80ms linear;
+}
+
+.combat-abilities-bar {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 22;
+}
+.combat-abilities-bar.hidden {
+  display: none;
+}
+.ability-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(8, 16, 34, 0.82);
+  border: 1px solid rgba(112, 224, 255, 0.34);
+  backdrop-filter: blur(8px);
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.74rem;
+  color: #e6f3ff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+}
+.ability-chip kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(112, 224, 255, 0.18);
+  border: 1px solid rgba(112, 224, 255, 0.45);
+  color: #8de8ff;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.ability-chip strong {
+  color: #6df5b8;
+  font-weight: 700;
+}
+.ability-chip.cooling {
+  opacity: 0.56;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.ability-chip.cooling strong {
+  color: #9bb0cc;
+}
+.ability-chip.overdrive {
+  border-color: rgba(255, 207, 64, 0.75);
+  background: rgba(58, 38, 6, 0.85);
+  color: #ffe89b;
+}
+.ability-chip.overdrive strong {
+  color: #ffd64f;
+}
+.ability-chip.hidden {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .combat-abilities-bar {
+    bottom: 14px;
+    gap: 5px;
+  }
+  .ability-chip {
+    padding: 5px 8px;
+    font-size: 0.68rem;
+  }
+}
+
 
 
 

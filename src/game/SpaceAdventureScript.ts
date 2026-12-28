@@ -57,18 +57,22 @@ import {
   createAsteroidField,
   createAstralWispRig,
   createBossMesh,
+  createCombatLootMesh,
   createCosmicWonderMesh,
   createCrystalSpireField,
   createEnemyMesh,
+  createHomingMissileMesh,
   createHullBumpTexture,
   createNebulaSkyDome,
   createPlayerStarship,
   createPortalSignSprite,
   createScannerPulseMesh,
+  createShockwaveRingMesh,
   createSpaceDustField,
   createStarRelicMesh,
   createStarfieldPoints,
   createWarpGateMonument,
+  createWarpSpeedLines,
   updatePortalSignSprite,
   type AsteroidCollider,
   type AstralWispRig,
@@ -79,7 +83,25 @@ import {
   type RelicMeshRig,
   type ScannerPulseRig,
   type WarpGateRig,
+  type WarpSpeedLinesRig,
 } from './proceduralAssets';
+import {
+  EMP_BLAST_RADIUS,
+  EMP_DAMAGE,
+  EMP_STUN_SECONDS,
+  MISSILE_DAMAGE,
+  MISSILE_SPLASH_RADIUS,
+  applyCombatLoot,
+  createCombatAbilitiesState,
+  getEnemyArchetypeLabel,
+  rollCombatLootDrop,
+  tickCombatAbilities,
+  tryFireMissile,
+  tryTriggerBarrelRoll,
+  tryTriggerEmp,
+  type CombatAbilitiesState,
+  type CombatLootKind,
+} from './combatSystem';
 import { SoundEngine } from './soundEngine';
 import {
   AttackTokenPool,
@@ -194,12 +216,28 @@ const REALM_RELIC_COORDS: Record<RealmId, readonly [number, number, number][]> =
 };
 
 interface Projectile {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   velocity: THREE.Vector3;
   life: number;
   fromPlayer: boolean;
   damage: number;
   radius: number;
+  isMissile?: boolean;
+  targetEnemyId?: number | null;
+}
+
+interface ShockwaveRingEntity {
+  mesh: THREE.Mesh;
+  age: number;
+  duration: number;
+  maxScale: number;
+}
+
+interface CombatLootEntity {
+  kind: CombatLootKind;
+  mesh: THREE.Group;
+  life: number;
+  bobPhase: number;
 }
 
 interface RelicEntity {
@@ -253,6 +291,7 @@ interface EnemyEntity {
   phaseTimer: number;
   cooldownTimer: number;
   hitFlashTimer: number;
+  stunTimer: number;
   orbitSign: number;
   chargeDir: THREE.Vector3;
 }
@@ -371,6 +410,12 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
   // Exploration Mode Cosmic Scanner Pulse state
   private scannerPulse!: ScannerPulseRig;
+  private warpSpeedLines!: WarpSpeedLinesRig;
+  private combatAbilities: CombatAbilitiesState = createCombatAbilitiesState();
+  private lockedEnemyId: number | null = null;
+  private readonly shockwaves: ShockwaveRingEntity[] = [];
+  private readonly combatLoot: CombatLootEntity[] = [];
+  private overdriveBoltMat!: THREE.MeshBasicMaterial;
   private scannerActive = false;
   private scannerRadius = 0;
   private scannerCooldown = 0;
@@ -483,7 +528,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.solarKeyLight.position.set(65, 44, -52);
     if (!this.isSoftwareGl) {
       this.solarKeyLight.castShadow = true;
-      this.solarKeyLight.shadow.mapSize.set(1024, 1024);
+      this.solarKeyLight.shadow.mapSize.set(2048, 2048);
       this.solarKeyLight.shadow.camera.near = 5;
       this.solarKeyLight.shadow.camera.far = 200;
       this.solarKeyLight.shadow.camera.left = -55;
@@ -526,10 +571,14 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.scannerPulse = createScannerPulseMesh();
     this.add(this.scannerPulse.mesh);
 
+    this.warpSpeedLines = createWarpSpeedLines(this.isSoftwareGl ? 70 : 150);
+    this.shipRig.group.add(this.warpSpeedLines.lines);
+
     // Shared projectile resources
-    this.playerBoltGeo = new THREE.CylinderGeometry(0.12, 0.12, 2.5, 8);
+    this.playerBoltGeo = new THREE.CylinderGeometry(0.13, 0.13, 2.8, 8);
     this.playerBoltGeo.rotateX(Math.PI / 2);
-    this.playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x45f0ff });
+    this.playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x55f4ff });
+    this.overdriveBoltMat = new THREE.MeshBasicMaterial({ color: 0xffd24a });
 
     this.enemyBoltGeo = new THREE.SphereGeometry(0.38, 10, 8);
     this.enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff4d6d });
@@ -1112,6 +1161,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.scannerActive = false;
     this.scannerCooldown = 0;
     this.scannerPulse.mesh.visible = false;
+    this.combatAbilities = createCombatAbilitiesState();
+    this.lockedEnemyId = null;
+    this.hud.syncTargetLock(null);
+    this.hud.syncCombatAbilities(this.state.mode === 'combat', this.combatAbilities);
 
     this.runSessionId += 1;
     this.odyssey = createInitialOdysseyState();
@@ -1268,6 +1321,17 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     this.clearAiWaypointAndBeacon();
+    for (const sw of this.shockwaves) {
+      this.remove(sw.mesh);
+      sw.mesh.geometry.dispose();
+      (sw.mesh.material as THREE.Material).dispose();
+    }
+    this.shockwaves.length = 0;
+    for (const loot of this.combatLoot) {
+      this.remove(loot.mesh);
+    }
+    this.combatLoot.length = 0;
+    this.lockedEnemyId = null;
     this.asteroidColliders = [];
     this.tokenPool.clear();
     this.particles.clear();
@@ -1530,6 +1594,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       phaseTimer: 0,
       cooldownTimer: 2.2 + Math.random() * 1.8,
       hitFlashTimer: 0,
+      stunTimer: 0,
       orbitSign: Math.random() > 0.5 ? 1 : -1,
       chargeDir: new THREE.Vector3(0, 0, 1),
     });
@@ -1684,12 +1749,20 @@ export class SpaceAdventureScript extends THREE.Object3D {
     if (this.state.mode === 'explore') {
       this.updateExploreScanner(dt);
       this.updateWondersAndWisps(dt);
+      this.hud.syncTargetLock(null);
+      this.hud.syncCombatAbilities(false, this.combatAbilities);
     } else {
+      this.combatAbilities = tickCombatAbilities(this.combatAbilities, dt);
       this.updateAimAndReticle();
       this.updatePlayerWeapons(dt);
+      this.updateCombatAbilitiesInput();
       this.updateEnemies(dt);
       this.updateProjectiles(dt);
+      this.updateCombatLoot(dt);
+      this.hud.syncCombatAbilities(true, this.combatAbilities);
     }
+    this.updateShockwaves(dt);
+    this.updateWarpLinesVisual(dt, boostActive);
 
     this.checkRealmPortals(dt);
 
@@ -2106,6 +2179,13 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     const flipRoll = this.quickTurnRemaining > 0 ? 1.05 : 0;
+    const barrelRollAngle =
+      this.combatAbilities.rollActiveTimer > 0
+        ? (1 - this.combatAbilities.rollActiveTimer / this.combatAbilities.rollDuration) *
+          Math.PI *
+          2 *
+          this.combatAbilities.rollDir
+        : 0;
     const targetRoll = THREE.MathUtils.clamp(yawInput * 0.45 + flipRoll, -0.95, 0.95);
     this.shipVisualRoll = THREE.MathUtils.damp(this.shipVisualRoll, targetRoll, 8.5, dt);
     this.shipVisualPitch = THREE.MathUtils.damp(this.shipVisualPitch, vertical * 0.16, 7.5, dt);
@@ -2115,7 +2195,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     _euler.set(
       this.shipPitch + this.shipVisualPitch,
       this.shipYaw,
-      this.shipVisualRoll,
+      this.shipVisualRoll + barrelRollAngle,
       'YXZ',
     );
     this.shipRig.group.quaternion.setFromEuler(_euler);
@@ -2199,6 +2279,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     if (bestEnemy) {
+      this.lockedEnemyId = bestEnemy.id;
       const dist = this.shipPos.distanceTo(bestEnemy.rig.group.position);
       const leadTime = Math.min(0.32, dist / 165);
       this.aimWorldTarget
@@ -2209,10 +2290,19 @@ export class SpaceAdventureScript extends THREE.Object3D {
       const sx = (_v3.x * 0.5 + 0.5) * w;
       const sy = (-_v3.y * 0.5 + 0.5) * h;
       this.hud.setReticleState(sx, sy, true);
+      this.hud.syncTargetLock({
+        name: bestEnemy.bossDef ? bestEnemy.bossDef.name : getEnemyArchetypeLabel(bestEnemy.archetype),
+        hp: bestEnemy.hp,
+        maxHp: bestEnemy.maxHp,
+        distance: dist,
+        stunned: bestEnemy.stunTimer > 0,
+      });
     } else {
+      this.lockedEnemyId = null;
       const sx = ptr.active ? ptr.clientX : w * 0.5;
       const sy = ptr.active ? ptr.clientY : h * 0.5;
       this.hud.setReticleState(sx, sy, false);
+      this.hud.syncTargetLock(null);
     }
   }
 
@@ -2231,36 +2321,236 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
   private firePlayerPlasma(): void {
     const bonuses = computeShipBonuses(this.profile.hangar);
-    this.fireCooldown = 0.13 * bonuses.fireCooldownMult;
+    const overdrive = this.combatAbilities.overdriveTimer > 0;
+    this.fireCooldown = 0.13 * bonuses.fireCooldownMult * (overdrive ? 0.58 : 1.0);
     this.muzzleToggle = !this.muzzleToggle;
     this.shipSquash = 0.94;
     this.sound.playPlasmaShot();
     this.input.triggerHaptic(32, 0.18, 0.12);
     this.hud.flashReticle(false);
 
-    const muzzles = bonuses.twinPlasma
-      ? [this.shipRig.muzzleLeft, this.shipRig.muzzleRight]
-      : [this.muzzleToggle ? this.shipRig.muzzleLeft : this.shipRig.muzzleRight];
+    const muzzles =
+      bonuses.twinPlasma || overdrive
+        ? [this.shipRig.muzzleLeft, this.shipRig.muzzleRight]
+        : [this.muzzleToggle ? this.shipRig.muzzleLeft : this.shipRig.muzzleRight];
+    const boltMat = overdrive ? this.overdriveBoltMat : this.playerBoltMat;
 
     for (const localMuzzle of muzzles) {
       const origin = _v1.copy(localMuzzle).applyQuaternion(this.shipRig.group.quaternion).add(this.shipPos);
       const bestDir = _v2.subVectors(this.aimWorldTarget, origin).normalize();
 
-      const bolt = new THREE.Mesh(this.playerBoltGeo, this.playerBoltMat);
+      const bolt = new THREE.Mesh(this.playerBoltGeo, boltMat);
       bolt.position.copy(origin);
       bolt.quaternion.setFromUnitVectors(_v3.set(0, 0, -1), bestDir);
       this.add(bolt);
 
       this.projectiles.push({
         mesh: bolt,
-        velocity: bestDir.clone().multiplyScalar(165),
+        velocity: bestDir.clone().multiplyScalar(overdrive ? 195 : 170),
         life: 1.25,
         fromPlayer: true,
-        damage: bonuses.boltDamage,
-        radius: 1.4,
+        damage: bonuses.boltDamage + (overdrive ? 1 : 0),
+        radius: overdrive ? 1.65 : 1.4,
       });
 
-      this.particles.emitBurst(origin, 4, this.playerBoltMat.color.getHex(), 2, 7, 0.32, 0.16);
+      this.particles.emitBurst(origin, 4, boltMat.color.getHex(), 2, 7, 0.32, 0.16);
+    }
+  }
+
+  private updateCombatAbilitiesInput(): void {
+    if (this.input.consumeJustPressed('KeyZ')) {
+      const res = tryFireMissile(this.combatAbilities);
+      if (res.fired) {
+        this.combatAbilities = res.state;
+        this.launchHomingMissile();
+      }
+    }
+    if (this.input.consumeJustPressed('KeyT')) {
+      const res = tryTriggerEmp(this.combatAbilities);
+      if (res.triggered) {
+        this.combatAbilities = res.state;
+        this.triggerEmpNova();
+      }
+    }
+    if (this.input.consumeJustPressed('KeyX')) {
+      const prefDir: -1 | 1 = this.input.isHeld('KeyA') || this.input.isHeld('ArrowLeft') ? 1 : -1;
+      const res = tryTriggerBarrelRoll(this.combatAbilities, prefDir);
+      if (res.triggered) {
+        this.combatAbilities = res.state;
+        this.sound.playBarrelRoll();
+        this.shieldFlashTimer = Math.max(this.shieldFlashTimer, 0.35);
+        _euler.set(this.shipPitch, this.shipYaw, 0, 'YXZ');
+        _quat.setFromEuler(_euler);
+        _right.set(1, 0, 0).applyQuaternion(_quat).normalize();
+        this.shipVel.addScaledVector(_right, -prefDir * 32);
+        this.particles.emitBurst(this.shipPos, 14, 0x7aeaff, 4, 15, 0.4, 0.3);
+      }
+    }
+  }
+
+  private launchHomingMissile(): void {
+    const missileMesh = createHomingMissileMesh();
+    const origin = _v1.set(0, -0.5, -2.0).applyQuaternion(this.shipRig.group.quaternion).add(this.shipPos);
+    const dir = _v2.subVectors(this.aimWorldTarget, origin).normalize();
+    missileMesh.position.copy(origin);
+    missileMesh.quaternion.setFromUnitVectors(_v3.set(0, 0, -1), dir);
+    this.add(missileMesh);
+
+    this.projectiles.push({
+      mesh: missileMesh,
+      velocity: dir.clone().multiplyScalar(92),
+      life: 3.4,
+      fromPlayer: true,
+      damage: MISSILE_DAMAGE,
+      radius: 1.9,
+      isMissile: true,
+      targetEnemyId: this.lockedEnemyId,
+    });
+    this.sound.playMissileLaunch();
+    this.input.triggerHaptic(80, 0.45, 0.25);
+    this.particles.emitBurst(origin, 10, 0xffaa44, 3, 12, 0.4, 0.28);
+  }
+
+  private triggerEmpNova(): void {
+    this.sound.playEmpNova();
+    this.spawnShockwave(this.shipPos, 0x38e4ff, EMP_BLAST_RADIUS * 0.9, 0.65);
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.45);
+    this.input.triggerHaptic(160, 0.7, 0.4);
+    this.particles.emitBurst(this.shipPos, 32, 0x38e4ff, 10, 32, 0.65, 0.5);
+
+    let clearedBolts = 0;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (!p.fromPlayer && this.shipPos.distanceTo(p.mesh.position) <= EMP_BLAST_RADIUS) {
+        this.particles.emitBurst(p.mesh.position, 4, 0x6ef7ff, 2, 8, 0.24, 0.18);
+        this.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        clearedBolts += 1;
+      }
+    }
+
+    let stunnedCount = 0;
+    for (const enemy of this.enemies) {
+      if (enemy.phase === 'ko') continue;
+      if (this.shipPos.distanceTo(enemy.rig.group.position) <= EMP_BLAST_RADIUS) {
+        enemy.stunTimer = Math.max(enemy.stunTimer, enemy.isBoss ? EMP_STUN_SECONDS * 0.55 : EMP_STUN_SECONDS);
+        this.tokenPool.release(enemy.id);
+        if (enemy.phase === 'telegraph') {
+          enemy.phase = 'patrol';
+          (enemy.rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+        }
+        this.applyEnemyHit(enemy, EMP_DAMAGE, _v1.set(0, 0, 0), enemy.rig.group.position);
+        stunnedCount += 1;
+      }
+    }
+    this.hud.showBanner(
+      `⚡ EMP ŞOK DALGASI · ${stunnedCount} HEDEF SERSEMLEDİ${clearedBolts > 0 ? ` · ${clearedBolts} MERMİ İMHA` : ''}`,
+      2600,
+    );
+  }
+
+  private spawnShockwave(pos: THREE.Vector3, colorHex: number, maxScale: number, duration = 0.5): void {
+    const mesh = createShockwaveRingMesh(colorHex);
+    mesh.position.copy(pos);
+    mesh.lookAt(this.runtime.camera.position);
+    this.add(mesh);
+    this.shockwaves.push({ mesh, age: 0, duration, maxScale });
+  }
+
+  private updateShockwaves(dt: number): void {
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.age += dt;
+      const t = Math.min(1, sw.age / sw.duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      sw.mesh.scale.setScalar(1.2 + eased * sw.maxScale);
+      (sw.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      if (sw.age >= sw.duration) {
+        this.remove(sw.mesh);
+        sw.mesh.geometry.dispose();
+        (sw.mesh.material as THREE.Material).dispose();
+        this.shockwaves.splice(i, 1);
+      }
+    }
+  }
+
+  private updateWarpLinesVisual(dt: number, boostActive: boolean): void {
+    const overdrive = this.combatAbilities.overdriveTimer > 0;
+    const speed = this.shipVel.length();
+    const targetOpacity = boostActive ? 0.52 : overdrive ? 0.28 : speed > 28 ? 0.14 : 0;
+    this.warpSpeedLines.material.opacity = THREE.MathUtils.damp(
+      this.warpSpeedLines.material.opacity,
+      targetOpacity,
+      7.5,
+      dt,
+    );
+    this.warpSpeedLines.material.color.setHex(overdrive ? 0xffd24a : boostActive ? 0x8beeff : 0x5cc8ff);
+    if (this.warpSpeedLines.material.opacity > 0.01) {
+      const posAttr = this.warpSpeedLines.lines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const step = (boostActive ? 135 : 65) * dt;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i + 2] += step;
+        arr[i + 5] += step;
+        if (arr[i + 2] > 6) {
+          const shift = -64;
+          arr[i + 2] += shift;
+          arr[i + 5] += shift;
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
+  }
+
+  private spawnCombatLoot(pos: THREE.Vector3, kind: CombatLootKind): void {
+    const mesh = createCombatLootMesh(kind);
+    mesh.position.copy(pos);
+    this.add(mesh);
+    this.combatLoot.push({ kind, mesh, life: 16, bobPhase: Math.random() * Math.PI * 2 });
+  }
+
+  private updateCombatLoot(dt: number): void {
+    for (let i = this.combatLoot.length - 1; i >= 0; i--) {
+      const item = this.combatLoot[i];
+      item.life -= dt;
+      item.bobPhase += dt * 3.2;
+      item.mesh.rotation.y += dt * 2.2;
+      item.mesh.rotation.x = Math.sin(item.bobPhase) * 0.25;
+
+      const dist = this.shipPos.distanceTo(item.mesh.position);
+      if (dist < 24) {
+        _v1.subVectors(this.shipPos, item.mesh.position).normalize();
+        item.mesh.position.addScaledVector(_v1, 34 * dt);
+      }
+
+      if (dist < 4.8) {
+        this.sound.playLootPickup(item.kind);
+        this.combatAbilities = applyCombatLoot(this.combatAbilities, item.kind);
+        if (item.kind === 'repair') {
+          if (this.state.hp < this.state.maxHp) {
+            this.state = { ...this.state, hp: Math.min(this.state.maxHp, this.state.hp + 1) };
+            this.hud.showBanner('✚ ONARIM HÜCRESİ · +1 GÖVDE', 2000);
+          } else {
+            this.profile = { ...this.profile, hangar: awardCredits(this.profile.hangar, 80) };
+            this.hud.showBanner('✚ TAM GÖVDE BONUSU · +80 KREDİ', 2000);
+          }
+          this.particles.emitBurst(item.mesh.position, 14, 0x3bf09c, 4, 14, 0.45, 0.35);
+        } else if (item.kind === 'overdrive') {
+          this.hud.showBanner('⚡ AŞIRI YÜK AKTİF · 2× HIZLI ALTIN PLAZMA (8s)', 2600);
+          this.particles.emitBurst(item.mesh.position, 18, 0xffcf40, 5, 16, 0.5, 0.4);
+        } else {
+          this.hud.showBanner('🚀 FÜZE PAKETİ · +2 GÜDÜMLÜ FÜZE', 2000);
+          this.particles.emitBurst(item.mesh.position, 14, 0xff7b36, 4, 14, 0.45, 0.35);
+        }
+        this.remove(item.mesh);
+        this.combatLoot.splice(i, 1);
+        continue;
+      }
+
+      if (item.life <= 0) {
+        this.remove(item.mesh);
+        this.combatLoot.splice(i, 1);
+      }
     }
   }
 
@@ -2497,6 +2787,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       phaseTimer: 0,
       cooldownTimer: 2.2,
       hitFlashTimer: 0,
+      stunTimer: 0,
       orbitSign: 1,
       chargeDir: new THREE.Vector3(0, 0, 1),
     };
@@ -2572,6 +2863,15 @@ export class SpaceAdventureScript extends THREE.Object3D {
         if (e.phaseTimer <= 0) {
           this.remove(e.rig.group);
           this.enemies.splice(i, 1);
+        }
+        continue;
+      }
+
+      if (e.stunTimer > 0) {
+        e.stunTimer = Math.max(0, e.stunTimer - dt);
+        e.rig.group.rotation.z += dt * 3.8;
+        if (Math.random() < 0.25) {
+          this.particles.emitBurst(e.rig.group.position, 2, 0x45f0ff, 2, 7, 0.25, 0.22);
         }
         continue;
       }
@@ -2798,10 +3098,140 @@ export class SpaceAdventureScript extends THREE.Object3D {
     });
   }
 
+  private applyEnemyHit(
+    enemy: EnemyEntity,
+    damage: number,
+    impulseVel: THREE.Vector3,
+    hitPos: THREE.Vector3,
+  ): void {
+    if (enemy.phase === 'ko') return;
+    enemy.hp -= damage;
+    enemy.hitFlashTimer = 0.055;
+    enemy.velocity.addScaledVector(impulseVel, 0.06);
+    this.hud.flashReticle(true);
+
+    if (enemy.isBoss && enemy.bossDef) {
+      const phase = getBossPhase(enemy.hp, enemy.maxHp);
+      if (phase === 2 && this.bossPhaseShown === 1) {
+        this.bossPhaseShown = 2;
+        this.hud.showBanner(`⚠ ${enemy.bossDef.name} · FAZ II ÖFKE`, 3200);
+        this.sound.playTelegraphCharge();
+        this.spawnShockwave(enemy.rig.group.position, enemy.bossDef.accentHex, 26, 0.55);
+      }
+      this.hud.syncBossHud({
+        name: enemy.bossDef.name,
+        hp: Math.max(0, enemy.hp),
+        maxHp: enemy.maxHp,
+        phase,
+        accentCss: hexToCss(enemy.bossDef.accentHex),
+      });
+    }
+
+    if (enemy.hp <= 0) {
+      this.tokenPool.release(enemy.id);
+      enemy.phase = 'ko';
+      enemy.phaseTimer = enemy.isBoss ? 0.85 : 0.38;
+      (enemy.rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+
+      const heavy = enemy.archetype === 'dreadnought' || Boolean(enemy.isBoss);
+      const res = recordEnemyDestroyed(this.state, enemy.archetype);
+      this.state = res.state;
+      this.realmKills += 1;
+
+      this.spawnShockwave(
+        enemy.rig.group.position,
+        enemy.isBoss && enemy.bossDef ? enemy.bossDef.accentHex : heavy ? 0xe66bff : 0xff8c42,
+        enemy.isBoss ? 34 : heavy ? 16 : 9.5,
+        enemy.isBoss ? 0.72 : 0.45,
+      );
+
+      const lootKind = rollCombatLootDrop(
+        enemy.archetype,
+        Boolean(enemy.isBoss),
+        this.state.hp / Math.max(1, this.state.maxHp),
+        Math.random(),
+        Math.random(),
+      );
+      if (lootKind) {
+        this.spawnCombatLoot(enemy.rig.group.position, lootKind);
+      }
+
+      if (enemy.isBoss && enemy.bossDef) {
+        const bDef = enemy.bossDef;
+        this.defeatedBossesThisRun.add(bDef.realm);
+        this.activeBoss = null;
+        this.hud.syncBossHud(null);
+        this.state = {
+          ...this.state,
+          score: this.state.score + bDef.scoreReward,
+          bestScore: Math.max(this.state.bestScore, this.state.score + bDef.scoreReward),
+        };
+        this.profile = {
+          ...this.profile,
+          hangar: awardCredits(this.profile.hangar, bDef.creditReward),
+        };
+        this.hud.showBanner(
+          `★ ${bDef.name} YOK EDİLDİ (+${bDef.scoreReward} · +${bDef.creditReward} KREDİ)`,
+          4200,
+        );
+        this.input.triggerHaptic(220, 0.9, 0.65);
+        this.persistProfileAndRun(false, bDef.realm);
+      } else {
+        this.saveBestScore(this.state.bestScore);
+      }
+
+      this.sound.playEnemyExplosion(heavy);
+      this.hitstopTimer = heavy ? 0.055 : 0.035;
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + (heavy ? 0.55 : 0.32));
+      this.particles.emitBurst(
+        enemy.rig.group.position,
+        heavy ? 30 : 18,
+        heavy ? 0xe66bff : 0xff7b4d,
+        6,
+        26,
+        heavy ? 0.76 : 0.54,
+        0.62,
+      );
+    } else {
+      this.sound.playEnemyHit();
+      this.particles.emitBurst(hitPos, 6, 0x45f0ff, 4, 12, 0.35, 0.24);
+    }
+  }
+
   private updateProjectiles(dt: number): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
+
+      // Homing missile tracking + fiery contrail
+      if (p.isMissile) {
+        let target: EnemyEntity | undefined =
+          p.targetEnemyId != null
+            ? this.enemies.find((e) => e.id === p.targetEnemyId && e.phase !== 'ko')
+            : undefined;
+        if (!target) {
+          let nearestDist = 140;
+          for (const e of this.enemies) {
+            if (e.phase === 'ko') continue;
+            const d = p.mesh.position.distanceTo(e.rig.group.position);
+            if (d < nearestDist) {
+              nearestDist = d;
+              target = e;
+            }
+          }
+          p.targetEnemyId = target?.id ?? null;
+        }
+        if (target) {
+          _v1.subVectors(target.rig.group.position, p.mesh.position).normalize().multiplyScalar(118);
+          p.velocity.lerp(_v1, 1 - Math.exp(-7.5 * dt));
+          _v2.copy(p.velocity).normalize();
+          p.mesh.quaternion.setFromUnitVectors(_v3.set(0, 0, -1), _v2);
+        }
+        if (Math.random() < 0.8) {
+          this.particles.emitBurst(p.mesh.position, 1, 0xffaa44, 1, 3, 0.24, 0.22);
+        }
+      }
+
       p.mesh.position.addScaledVector(p.velocity, dt);
 
       let expired = p.life <= 0;
@@ -2821,77 +3251,16 @@ export class SpaceAdventureScript extends THREE.Object3D {
           if (enemy.phase === 'ko') continue;
           if (spheresOverlap(p.mesh.position, p.radius, enemy.rig.group.position, enemy.radius + 0.55)) {
             expired = true;
-            enemy.hp -= p.damage;
-            enemy.hitFlashTimer = 0.055;
-            enemy.velocity.addScaledVector(p.velocity, 0.06);
-            this.hud.flashReticle(true);
-
-            if (enemy.isBoss && enemy.bossDef) {
-              const phase = getBossPhase(enemy.hp, enemy.maxHp);
-              if (phase === 2 && this.bossPhaseShown === 1) {
-                this.bossPhaseShown = 2;
-                this.hud.showBanner(`⚠ ${enemy.bossDef.name} · FAZ II ÖFKE`, 3200);
-                this.sound.playTelegraphCharge();
+            this.applyEnemyHit(enemy, p.damage, p.velocity, p.mesh.position);
+            if (p.isMissile) {
+              this.spawnShockwave(p.mesh.position, 0xff9a3c, MISSILE_SPLASH_RADIUS * 1.1, 0.42);
+              this.particles.emitBurst(p.mesh.position, 22, 0xffae42, 6, 22, 0.55, 0.5);
+              for (const other of this.enemies) {
+                if (other.id === enemy.id || other.phase === 'ko') continue;
+                if (p.mesh.position.distanceTo(other.rig.group.position) <= MISSILE_SPLASH_RADIUS) {
+                  this.applyEnemyHit(other, Math.ceil(p.damage * 0.5), p.velocity, other.rig.group.position);
+                }
               }
-              this.hud.syncBossHud({
-                name: enemy.bossDef.name,
-                hp: Math.max(0, enemy.hp),
-                maxHp: enemy.maxHp,
-                phase,
-                accentCss: hexToCss(enemy.bossDef.accentHex),
-              });
-            }
-
-            if (enemy.hp <= 0) {
-              this.tokenPool.release(enemy.id);
-              enemy.phase = 'ko';
-              enemy.phaseTimer = enemy.isBoss ? 0.85 : 0.38;
-              (enemy.rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0;
-
-              const heavy = enemy.archetype === 'dreadnought' || Boolean(enemy.isBoss);
-              const res = recordEnemyDestroyed(this.state, enemy.archetype);
-              this.state = res.state;
-              this.realmKills += 1;
-
-              if (enemy.isBoss && enemy.bossDef) {
-                const bDef = enemy.bossDef;
-                this.defeatedBossesThisRun.add(bDef.realm);
-                this.activeBoss = null;
-                this.hud.syncBossHud(null);
-                this.state = {
-                  ...this.state,
-                  score: this.state.score + bDef.scoreReward,
-                  bestScore: Math.max(this.state.bestScore, this.state.score + bDef.scoreReward),
-                };
-                this.profile = {
-                  ...this.profile,
-                  hangar: awardCredits(this.profile.hangar, bDef.creditReward),
-                };
-                this.hud.showBanner(
-                  `★ ${bDef.name} YOK EDİLDİ (+${bDef.scoreReward} · +${bDef.creditReward} KREDİ)`,
-                  4200,
-                );
-                this.input.triggerHaptic(220, 0.9, 0.65);
-                this.persistProfileAndRun(false, bDef.realm);
-              } else {
-                this.saveBestScore(this.state.bestScore);
-              }
-
-              this.sound.playEnemyExplosion(heavy);
-              this.hitstopTimer = heavy ? 0.055 : 0.035;
-              this.cameraTrauma = Math.min(1, this.cameraTrauma + (heavy ? 0.55 : 0.32));
-              this.particles.emitBurst(
-                enemy.rig.group.position,
-                heavy ? 26 : 16,
-                heavy ? 0xe66bff : 0xff7b4d,
-                6,
-                24,
-                heavy ? 0.72 : 0.52,
-                0.6,
-              );
-            } else {
-              this.sound.playEnemyHit();
-              this.particles.emitBurst(p.mesh.position, 6, 0x45f0ff, 4, 12, 0.35, 0.24);
             }
             break;
           }
@@ -2913,12 +3282,17 @@ export class SpaceAdventureScript extends THREE.Object3D {
   }
 
   private damagePlayer(amount: number): void {
+    if (this.combatAbilities.rollActiveTimer > 0) {
+      this.particles.emitBurst(this.shipPos, 8, 0x7aeaff, 3, 12, 0.3, 0.25);
+      return;
+    }
     const res = applyPlayerDamage(this.state, amount);
     if (!res.applied) return;
 
     this.state = res.state;
     this.saveBestScore(this.state.bestScore);
     this.sound.playPlayerDamage();
+    this.hud.triggerDamageVignette();
     this.shieldFlashTimer = 0.35;
     this.hitstopTimer = 0.048;
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.62);

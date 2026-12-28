@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { createSpaceEnvironmentMap } from './proceduralAssets';
 import type { GraphicsQuality } from './saveSystem';
 
 export interface GameRuntimeOptions {
@@ -56,6 +57,16 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
   document.body.insertBefore(canvas, document.body.firstChild);
 
   const scene = new THREE.Scene();
+  let envMapTex: THREE.Texture | null = null;
+  if (!options.isSoftwareGl) {
+    try {
+      envMapTex = createSpaceEnvironmentMap(renderer);
+      scene.environment = envMapTex;
+      scene.environmentIntensity = 1.15;
+    } catch {
+      envMapTex = null;
+    }
+  }
   const camera = new THREE.PerspectiveCamera(
     62,
     window.innerWidth / Math.max(1, window.innerHeight),
@@ -313,6 +324,7 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     controller0.removeEventListener('selectend', handleSelectEnd);
     controller1.removeEventListener('selectend', handleSelectEnd);
     scene.remove(controller0, controller1);
+    envMapTex?.dispose();
     composer?.dispose();
     renderer.dispose();
     canvas.remove();
