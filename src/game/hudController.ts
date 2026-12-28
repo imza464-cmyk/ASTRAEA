@@ -18,6 +18,14 @@ import {
   type GraphicsQuality,
   type SavedRunPayload,
 } from './saveSystem';
+import {
+  SHIP_SKINS,
+  SHIP_UPGRADES,
+  getUpgradeCost,
+  type HangarState,
+  type ShipSkinId,
+  type UpgradeId,
+} from './hangarSystem';
 
 import {
   getOdysseyBranchDef,
@@ -51,12 +59,19 @@ export interface HudCallbacks {
   onToggleFullscreen?: () => void;
   onOpenCodex?: () => void;
   onOpenSettings?: () => void;
+  onOpenHangar?: () => void;
+  onBuyUpgrade?: (id: UpgradeId) => void;
+  onSelectSkin?: (id: ShipSkinId) => void;
+  onTogglePhotoMode?: () => void;
+  onCapturePhoto?: () => void;
+  onPhotoFilterChange?: (filter: 'natural' | 'cinematic' | 'golden') => void;
+  onPhotoZoom?: (delta: number) => void;
 }
 
 export interface RadarBlip {
   dx: number;
   dz: number;
-  kind: 'relic' | 'enemy' | 'gate' | 'wonder' | 'planet' | 'ai_signal' | 'waypoint';
+  kind: 'relic' | 'enemy' | 'gate' | 'wonder' | 'planet' | 'ai_signal' | 'waypoint' | 'boss';
   color?: string;
   radius?: number;
 }
@@ -88,6 +103,8 @@ const ICON_CLOSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const ICON_SETTINGS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`;
 const ICON_CODEX = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`;
 const ICON_FULLSCREEN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>`;
+const ICON_HANGAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L4 7v10l8 5 8-5V7l-8-5z"/><path d="M12 22V12"/><path d="M20 7l-8 5-8-5"/></svg>`;
+const ICON_CAMERA = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>`;
 
 export class HudController {
   private readonly root: HTMLElement;
@@ -181,6 +198,17 @@ export class HudController {
   private pauseModalEl!: HTMLElement;
   private settingsModalEl!: HTMLElement;
   private codexModalEl!: HTMLElement;
+  private hangarModalEl!: HTMLElement;
+  private hangarCreditsEl!: HTMLElement;
+  private hangarUpgradesEl!: HTMLElement;
+  private hangarSkinsEl!: HTMLElement;
+  private bossHudEl!: HTMLElement;
+  private bossNameEl!: HTMLElement;
+  private bossPhaseEl!: HTMLElement;
+  private bossFillEl!: HTMLElement;
+  private bossHpTextEl!: HTMLElement;
+  private photoBarEl!: HTMLElement;
+  private photoFlashEl!: HTMLElement;
   private codexBodyEl!: HTMLElement;
   private codexStatsEl!: HTMLElement;
   private codexTab: 'planets' | 'wonders' | 'achievements' = 'planets';
@@ -191,6 +219,8 @@ export class HudController {
   private achievementToastTimer: number | null = null;
   private settingsOpen = false;
   private codexOpen = false;
+  private hangarOpen = false;
+  private photoModeOpen = false;
   private gameoverModalEl!: HTMLElement;
   private gameoverCardEl!: HTMLElement;
   private gameoverKickerEl!: HTMLElement;
@@ -254,6 +284,7 @@ export class HudController {
           </div>
 
           <div class="title-utility-row">
+            <button type="button" class="btn-utility" data-title-hangar="true">${ICON_HANGAR}<span>HANGAR</span></button>
             <button type="button" class="btn-utility" data-title-codex="true">${ICON_CODEX}<span>KODEKS</span></button>
             <button type="button" class="btn-utility" data-title-settings="true">${ICON_SETTINGS}<span>AYARLAR</span></button>
             <button type="button" class="btn-utility" data-title-fullscreen="true">${ICON_FULLSCREEN}<span>TAM EKRAN</span></button>
@@ -349,9 +380,22 @@ export class HudController {
           <p class="discovery-toast-note" data-discovery-note="true"></p>
         </div>
 
+        <div class="boss-hud hidden" data-boss-hud="true" aria-label="Diyar Muhafızı">
+          <div class="boss-hud-head">
+            <span class="boss-hud-name" data-boss-name="true">MUHAFIZ</span>
+            <span class="boss-hud-phase" data-boss-phase="true">FAZ I</span>
+            <span class="boss-hud-hp" data-boss-hp-text="true">22/22</span>
+          </div>
+          <div class="boss-hud-track">
+            <div class="boss-hud-fill" data-boss-fill="true"></div>
+          </div>
+        </div>
+
         <div class="hud-top-right">
           <span class="fps-badge hidden" data-fps-badge="true" aria-label="Kare Hızı">60 FPS</span>
           <button type="button" class="hud-icon-btn hud-ai-btn" data-btn-ai="true" aria-label="ASTRAEA-IX Gemini Kaptanı Aç veya Kapat" title="ASTRAEA-IX Gemini Kaptanı [G]" aria-pressed="false" tabindex="-1">${ICON_GEMINI_AI}<span class="hud-ai-tag">AI</span></button>
+          <button type="button" class="hud-icon-btn" data-btn-photo="true" aria-label="Fotoğraf Modu" title="Fotoğraf Modu [V]" tabindex="-1">${ICON_CAMERA}</button>
+          <button type="button" class="hud-icon-btn" data-btn-hangar="true" aria-label="Hangar" title="Hangar" tabindex="-1">${ICON_HANGAR}</button>
           <button type="button" class="hud-icon-btn" data-btn-codex="true" aria-label="Galaktik Kodeks" title="Galaktik Kodeks" tabindex="-1">${ICON_CODEX}</button>
           <button type="button" class="hud-icon-btn" data-btn-settings="true" aria-label="Ayarlar" title="Ayarlar" tabindex="-1">${ICON_SETTINGS}</button>
           <button type="button" class="hud-icon-btn" data-btn-fullscreen="true" aria-label="Tam Ekran" title="Tam Ekran" tabindex="-1">${ICON_FULLSCREEN}</button>
@@ -473,12 +517,53 @@ export class HudController {
           </div>
           <div class="modal-actions">
             <button type="button" class="btn-primary" data-action="resume">DEVAM ET</button>
+            <button type="button" class="btn-secondary" data-action="pause-hangar">HANGAR</button>
+            <button type="button" class="btn-secondary" data-action="pause-photo">FOTOĞRAF MODU [V]</button>
             <button type="button" class="btn-secondary" data-action="pause-codex">KODEKS &amp; BAŞARIMLAR</button>
             <button type="button" class="btn-secondary" data-action="pause-settings">AYARLAR</button>
             <button type="button" class="btn-secondary" data-action="restart">YENİDEN BAŞLAT</button>
             <button type="button" class="btn-secondary" data-action="title">ANA MENÜ</button>
           </div>
         </div>
+      </div>
+
+      <!-- HANGAR MODAL -->
+      <div class="modal-backdrop hidden" data-modal-hangar="true" role="dialog" aria-modal="true" aria-label="ASTRAEA Hangarı">
+        <div class="modal-card panel-modal-card codex-modal-card">
+          <div class="panel-modal-head">
+            <div>
+              <span class="modal-kicker">GEMİ DONANIM &amp; KAPLAMA</span>
+              <h2 class="modal-title">ASTRAEA HANGARI</h2>
+            </div>
+            <div class="hangar-head-right">
+              <span class="hangar-credit-pill" data-hangar-credits="true">✦ 300 KREDİ</span>
+              <button type="button" class="ai-comms-close" data-close-hangar="true" aria-label="Hangarı Kapat">${ICON_CLOSE}</button>
+            </div>
+          </div>
+
+          <div class="settings-group-label">KALICI YÜKSELTMELER</div>
+          <div class="hangar-grid" data-hangar-upgrades="true"></div>
+
+          <div class="settings-group-label" style="margin-top:6px">GEMİ KAPLAMALARI</div>
+          <div class="hangar-grid" data-hangar-skins="true"></div>
+        </div>
+      </div>
+
+      <!-- PHOTO MODE OVERLAY -->
+      <div class="photo-flash" data-photo-flash="true" aria-hidden="true"></div>
+      <div class="photo-bar hidden" data-photo-bar="true" role="toolbar" aria-label="Fotoğraf Modu">
+        <span class="photo-hint">Sürükle: Döndür · Kaydır: Yakınlaştır</span>
+        <div class="seg-group">
+          <button type="button" class="seg-btn active" data-photo-filter="natural">DOĞAL</button>
+          <button type="button" class="seg-btn" data-photo-filter="cinematic">SİNEMATİK</button>
+          <button type="button" class="seg-btn" data-photo-filter="golden">ALTIN SAAT</button>
+        </div>
+        <div class="seg-group">
+          <button type="button" class="seg-btn" data-photo-zoom="-2.5" aria-label="Yakınlaştır">+</button>
+          <button type="button" class="seg-btn" data-photo-zoom="2.5" aria-label="Uzaklaştır">-</button>
+        </div>
+        <button type="button" class="btn-primary photo-capture-btn" data-photo-capture="true">PNG İNDİR</button>
+        <button type="button" class="btn-secondary photo-exit-btn" data-photo-exit="true">ÇIK [V]</button>
       </div>
 
       <!-- SETTINGS MODAL -->
@@ -679,6 +764,17 @@ export class HudController {
     this.pauseModalEl = this.root.querySelector('[data-modal-pause]')!;
     this.settingsModalEl = this.root.querySelector('[data-modal-settings]')!;
     this.codexModalEl = this.root.querySelector('[data-modal-codex]')!;
+    this.hangarModalEl = this.root.querySelector('[data-modal-hangar]')!;
+    this.hangarCreditsEl = this.root.querySelector('[data-hangar-credits]')!;
+    this.hangarUpgradesEl = this.root.querySelector('[data-hangar-upgrades]')!;
+    this.hangarSkinsEl = this.root.querySelector('[data-hangar-skins]')!;
+    this.bossHudEl = this.root.querySelector('[data-boss-hud]')!;
+    this.bossNameEl = this.root.querySelector('[data-boss-name]')!;
+    this.bossPhaseEl = this.root.querySelector('[data-boss-phase]')!;
+    this.bossFillEl = this.root.querySelector('[data-boss-fill]')!;
+    this.bossHpTextEl = this.root.querySelector('[data-boss-hp-text]')!;
+    this.photoBarEl = this.root.querySelector('[data-photo-bar]')!;
+    this.photoFlashEl = this.root.querySelector('[data-photo-flash]')!;
     this.codexBodyEl = this.root.querySelector('[data-codex-body]')!;
     this.codexStatsEl = this.root.querySelector('[data-codex-stats]')!;
     this.resumeSaveBtnEl = this.root.querySelector('[data-resume-save]')!;
@@ -794,14 +890,55 @@ export class HudController {
 
     const openSettings = () => {
       this.setCodexOpen(false);
+      this.setHangarOpen(false);
       this.setSettingsOpen(true);
       this.callbacks.onOpenSettings?.();
     };
     const openCodex = () => {
       this.setSettingsOpen(false);
+      this.setHangarOpen(false);
       this.setCodexOpen(true);
       this.callbacks.onOpenCodex?.();
     };
+    const openHangar = () => {
+      this.setSettingsOpen(false);
+      this.setCodexOpen(false);
+      this.setHangarOpen(true);
+      this.callbacks.onOpenHangar?.();
+    };
+
+    this.root.querySelector('[data-title-hangar]')!.addEventListener('click', openHangar);
+    this.root.querySelector('[data-btn-hangar]')!.addEventListener('click', openHangar);
+    this.root.querySelector('[data-action="pause-hangar"]')!.addEventListener('click', openHangar);
+    this.root.querySelectorAll('[data-close-hangar]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setHangarOpen(false));
+    });
+
+    const togglePhoto = () => this.callbacks.onTogglePhotoMode?.();
+    this.root.querySelector('[data-btn-photo]')!.addEventListener('click', togglePhoto);
+    this.root.querySelector('[data-action="pause-photo"]')!.addEventListener('click', togglePhoto);
+    this.root.querySelector('[data-photo-exit]')!.addEventListener('click', togglePhoto);
+    this.root.querySelector('[data-photo-capture]')!.addEventListener('click', () => {
+      this.photoFlashEl.classList.add('active');
+      window.setTimeout(() => this.photoFlashEl.classList.remove('active'), 160);
+      this.callbacks.onCapturePhoto?.();
+    });
+    this.photoBarEl.querySelectorAll<HTMLButtonElement>('[data-photo-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const filter = btn.dataset.photoFilter as 'natural' | 'cinematic' | 'golden' | undefined;
+        if (!filter) return;
+        this.photoBarEl.querySelectorAll('[data-photo-filter]').forEach((b) => {
+          b.classList.toggle('active', (b as HTMLElement).dataset.photoFilter === filter);
+        });
+        this.callbacks.onPhotoFilterChange?.(filter);
+      });
+    });
+    this.photoBarEl.querySelectorAll<HTMLButtonElement>('[data-photo-zoom]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const delta = Number(btn.dataset.photoZoom ?? 0);
+        if (Number.isFinite(delta)) this.callbacks.onPhotoZoom?.(delta);
+      });
+    });
 
     this.root.querySelector('[data-title-settings]')!.addEventListener('click', openSettings);
     this.root.querySelector('[data-btn-settings]')!.addEventListener('click', openSettings);
@@ -1642,6 +1779,20 @@ export class HudController {
         ctx.lineTo(px - 6.5, py);
         ctx.closePath();
         ctx.stroke();
+      } else if (blip.kind === 'boss') {
+        ctx.strokeStyle = blip.color ?? '#ff4d6d';
+        ctx.fillStyle = blip.color ?? '#ff4d6d';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px, py - 7);
+        ctx.lineTo(px + 7, py);
+        ctx.lineTo(px, py + 7);
+        ctx.lineTo(px - 7, py);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = '#ff4d6d';
         ctx.beginPath();
@@ -1719,8 +1870,102 @@ export class HudController {
     this.codexModalEl.classList.toggle('hidden', !open);
   }
 
+  setHangarOpen(open: boolean): void {
+    this.hangarOpen = open;
+    this.hangarModalEl.classList.toggle('hidden', !open);
+  }
+
+  setPhotoMode(active: boolean): void {
+    this.photoModeOpen = active;
+    document.body.dataset.photo = active ? 'on' : 'off';
+    this.photoBarEl.classList.toggle('hidden', !active);
+  }
+
+  isPhotoModeOpen(): boolean {
+    return this.photoModeOpen;
+  }
+
+  syncBossHud(
+    boss: { name: string; hp: number; maxHp: number; phase: 1 | 2; accentCss: string } | null,
+  ): void {
+    if (!boss) {
+      this.bossHudEl.classList.add('hidden');
+      return;
+    }
+    this.bossHudEl.classList.remove('hidden');
+    this.bossHudEl.style.setProperty('--boss-accent', boss.accentCss);
+    this.bossNameEl.textContent = boss.name;
+    this.bossPhaseEl.textContent = boss.phase === 2 ? 'FAZ II · ÖFKE' : 'FAZ I';
+    this.bossPhaseEl.classList.toggle('phase2', boss.phase === 2);
+    const pct = Math.max(0, Math.min(100, (boss.hp / Math.max(1, boss.maxHp)) * 100));
+    this.bossFillEl.style.width = `${pct.toFixed(1)}%`;
+    this.bossHpTextEl.textContent = `${Math.max(0, Math.ceil(boss.hp))}/${boss.maxHp}`;
+  }
+
+  renderHangar(hangar: HangarState): void {
+    this.hangarCreditsEl.textContent = `✦ ${hangar.credits.toLocaleString('tr-TR')} KREDİ`;
+
+    this.hangarUpgradesEl.innerHTML = SHIP_UPGRADES.map((u) => {
+      const lvl = hangar.upgrades[u.id] ?? 0;
+      const cost = getUpgradeCost(u.id, lvl);
+      const canBuy = cost !== null && hangar.credits >= cost;
+      const pips = Array.from({ length: u.maxLevel }, (_, i) =>
+        `<span class="upg-pip ${i < lvl ? 'filled' : ''}"></span>`,
+      ).join('');
+      return `
+        <div class="hangar-card">
+          <div class="hangar-card-head">
+            <strong>${u.name}</strong>
+            <div class="upg-pips">${pips}</div>
+          </div>
+          <p>${u.description}</p>
+          <div class="hangar-card-effect">${u.effectLabel(lvl)}</div>
+          <button type="button" class="hangar-btn" data-buy-upgrade="${u.id}" ${canBuy ? '' : 'disabled'}>
+            ${cost === null ? 'MAKSİMUM' : `GELİŞTİR · ✦ ${cost}`}
+          </button>
+        </div>`;
+    }).join('');
+
+    this.hangarSkinsEl.innerHTML = SHIP_SKINS.map((s) => {
+      const owned = hangar.ownedSkins.includes(s.id);
+      const equipped = hangar.equippedSkin === s.id;
+      const canBuy = owned || hangar.credits >= s.cost;
+      const label = equipped ? 'DONATILDI' : owned ? 'DONAT' : `SATIN AL · ✦ ${s.cost}`;
+      return `
+        <div class="hangar-card ${equipped ? 'equipped' : ''}">
+          <div class="skin-swatch" style="background:${s.swatchCss}"></div>
+          <div class="hangar-card-head">
+            <strong>${s.name}</strong>
+          </div>
+          <p>${s.description}</p>
+          <button type="button" class="hangar-btn ${equipped ? 'active' : ''}" data-select-skin="${s.id}" ${equipped || !canBuy ? 'disabled' : ''}>
+            ${label}
+          </button>
+        </div>`;
+    }).join('');
+
+    this.hangarUpgradesEl.querySelectorAll<HTMLButtonElement>('[data-buy-upgrade]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.buyUpgrade as UpgradeId | undefined;
+        if (id) this.callbacks.onBuyUpgrade?.(id);
+      });
+    });
+    this.hangarSkinsEl.querySelectorAll<HTMLButtonElement>('[data-select-skin]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.selectSkin as ShipSkinId | undefined;
+        if (id) this.callbacks.onSelectSkin?.(id);
+      });
+    });
+  }
+
   isAnyOverlayOpen(): boolean {
-    return this.settingsOpen || this.codexOpen || Boolean(this.activeChoicePrompt);
+    return (
+      this.settingsOpen ||
+      this.codexOpen ||
+      this.hangarOpen ||
+      this.photoModeOpen ||
+      Boolean(this.activeChoicePrompt)
+    );
   }
 
   renderCodex(profile: GalacticProfile): void {

@@ -29,6 +29,7 @@ export interface GameRuntime {
   getFps(): number;
   isFullscreen(): boolean;
   toggleFullscreen(): Promise<boolean>;
+  captureScreenshot(exposureOverride?: number): string;
   applyGraphicsSettings(config: RuntimeGraphicsConfig): void;
   startXRSession(): Promise<void>;
   stepFrame(dtMs: number): void;
@@ -317,6 +318,17 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     canvas.remove();
   };
 
+  const captureScreenshot = (exposureOverride?: number): string => {
+    const prevExp = renderer.toneMappingExposure;
+    if (typeof exposureOverride === 'number' && Number.isFinite(exposureOverride)) {
+      renderer.toneMappingExposure = exposureOverride;
+    }
+    renderScene();
+    const dataUrl = canvas.toDataURL('image/png');
+    renderer.toneMappingExposure = prevExp;
+    return dataUrl;
+  };
+
   return {
     renderer,
     scene,
@@ -325,6 +337,7 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     getFps: () => Math.round(smoothedFps),
     isFullscreen,
     toggleFullscreen,
+    captureScreenshot,
     applyGraphicsSettings,
     startXRSession,
     stepFrame,

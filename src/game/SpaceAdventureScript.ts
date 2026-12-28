@@ -5,6 +5,20 @@ import { HudController, type RadarBlip } from './hudController';
 import { InputHub, type GamepadFrameState } from './inputHub';
 import { ParticlePool } from './particlePool';
 import {
+  getBossPhase,
+  getRealmBoss,
+  type RealmBossDef,
+} from './bossConfig';
+import {
+  awardCredits,
+  computeShipBonuses,
+  getShipSkinDef,
+  purchaseOrEquipSkin,
+  purchaseUpgrade,
+  type ShipSkinId,
+  type UpgradeId,
+} from './hangarSystem';
+import {
   clearSavedRun,
   createDefaultSettings,
   getAchievementDef,
@@ -27,9 +41,11 @@ import {
   type RealmSolarSystem,
 } from './celestialSystems';
 import {
+  applyShipSkin,
   createAsteroidBumpTexture,
   createAsteroidField,
   createAstralWispRig,
+  createBossMesh,
   createCosmicWonderMesh,
   createCrystalSpireField,
   createEnemyMesh,
@@ -210,6 +226,8 @@ type EnemyAiPhase = 'patrol' | 'telegraph' | 'attack' | 'recover' | 'ko';
 interface EnemyEntity {
   id: number;
   archetype: EnemyArchetype;
+  isBoss?: boolean;
+  bossDef?: RealmBossDef;
   rig: EnemyMeshRig;
   hp: number;
   maxHp: number;
@@ -256,6 +274,19 @@ export class SpaceAdventureScript extends THREE.Object3D {
   };
   private lastAutoSaveAt = 0;
   private lastFpsUpdateAt = 0;
+  private lastScoredCredits = 0;
+  private realmKills = 0;
+  private activeBoss: EnemyEntity | null = null;
+  private bossPhaseShown: 1 | 2 = 1;
+  private readonly defeatedBossesThisRun = new Set<RealmId>();
+  private photoModeActive = false;
+  private photoOrbitYaw = 0.65;
+  private photoOrbitPitch = 0.22;
+  private photoOrbitDist = 11.5;
+  private photoDragging = false;
+  private photoLastX = 0;
+  private photoLastY = 0;
+  private photoFilter: 'natural' | 'cinematic' | 'golden' = 'natural';
   private readonly commsHistory: CommsHistoryEntry[] = [];
   private geminiConfigured = false;
   private narrationInFlight = false;
@@ -514,12 +545,29 @@ export class SpaceAdventureScript extends THREE.Object3D {
         this.input.clearAll();
         this.hud.syncSettings(this.settings);
       },
+      onOpenHangar: () => {
+        this.input.clearAll();
+        this.hud.renderHangar(this.profile.hangar);
+      },
+      onBuyUpgrade: (id) => this.handleBuyUpgrade(id),
+      onSelectSkin: (id) => this.handleSelectSkin(id),
+      onTogglePhotoMode: () => this.handleTogglePhotoMode(),
+      onCapturePhoto: () => this.handleCapturePhoto(),
+      onPhotoFilterChange: (filter) => {
+        this.photoFilter = filter;
+      },
+      onPhotoZoom: (delta) => {
+        this.photoOrbitDist = THREE.MathUtils.clamp(this.photoOrbitDist + delta, 5.5, 28);
+      },
     });
     this.applySettingsToSystems();
+    this.applyEquippedShipSkin();
     this.hud.syncSettings(this.settings);
     this.hud.renderCodex(this.profile);
+    this.hud.renderHangar(this.profile.hangar);
     this.hud.setSavedRunAvailable(this.savedRun);
     this.hud.syncOdyssey(this.odyssey, this.state.mode);
+    this.bindPhotoModePointerListeners();
     void this.checkGeminiBackendStatus();
     this.input.setOnTouchDetected(() => {
       if (!this.hud.isTouchControlsVisible()) {
@@ -612,13 +660,135 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.hud.showBanner('WEBGL BAĞLAMI GERİ YÜKLENDİ', 2400);
   }
 
-  private persistProfileAndRun(isRunEnd = false): void {
-    const merged = mergeRunIntoProfile(this.profile, this.state, this.odyssey, {
+  private applyEquippedShipSkin(): void {
+    const skin = getShipSkinDef(this.profile.hangar.equippedSkin);
+    applyShipSkin(this.shipRig, skin);
+    this.playerBoltMat.color.setHex(skin.boltHex);
+  }
+
+  private handleBuyUpgrade(id: UpgradeId): void {
+    const res = purchaseUpgrade(this.profile.hangar, id);
+    if (!res.ok) return;
+    this.profile = { ...this.profile, hangar: res.hangar };
+    saveProfile(this.profile);
+    this.hud.renderHangar(this.profile.hangar);
+    this.sound.playAchievementChime();
+    const bonuses = computeShipBonuses(this.profile.hangar);
+    const nextMax = 5 + bonuses.bonusMaxHp;
+    if (nextMax > this.state.maxHp) {
+      this.state = {
+        ...this.state,
+        maxHp: nextMax,
+        hp: this.state.hp + (nextMax - this.state.maxHp),
+      };
+      this.hud.syncState(this.state);
+    }
+  }
+
+  private handleSelectSkin(id: ShipSkinId): void {
+    const res = purchaseOrEquipSkin(this.profile.hangar, id);
+    if (!res.ok) return;
+    this.profile = { ...this.profile, hangar: res.hangar };
+    saveProfile(this.profile);
+    this.applyEquippedShipSkin();
+    this.hud.renderHangar(this.profile.hangar);
+    this.sound.playDiscoveryChime();
+  }
+
+  private bindPhotoModePointerListeners(): void {
+    window.addEventListener('pointerdown', (e) => {
+      if (!this.photoModeActive) return;
+      if ((e.target as HTMLElement | null)?.closest('.photo-bar')) return;
+      this.photoDragging = true;
+      this.photoLastX = e.clientX;
+      this.photoLastY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!this.photoModeActive || !this.photoDragging) return;
+      const dx = e.clientX - this.photoLastX;
+      const dy = e.clientY - this.photoLastY;
+      this.photoLastX = e.clientX;
+      this.photoLastY = e.clientY;
+      this.photoOrbitYaw -= dx * 0.008;
+      this.photoOrbitPitch = THREE.MathUtils.clamp(
+        this.photoOrbitPitch + dy * 0.006,
+        -0.55,
+        1.05,
+      );
+    });
+    window.addEventListener('pointerup', () => {
+      this.photoDragging = false;
+    });
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.photoModeActive) return;
+        this.photoOrbitDist = THREE.MathUtils.clamp(
+          this.photoOrbitDist + Math.sign(e.deltaY) * 1.4,
+          5.5,
+          28,
+        );
+      },
+      { passive: true },
+    );
+  }
+
+  private handleTogglePhotoMode(): void {
+    this.photoModeActive = !this.photoModeActive;
+    this.photoDragging = false;
+    this.input.clearAll();
+    this.hud.setSettingsOpen(false);
+    this.hud.setCodexOpen(false);
+    this.hud.setHangarOpen(false);
+    this.hud.setPhotoMode(this.photoModeActive);
+    if (this.photoModeActive) {
+      this.photoOrbitYaw = this.shipYaw + 0.65;
+      this.photoOrbitPitch = 0.22;
+      this.photoOrbitDist = 11.5;
+    } else {
+      const cam = this.runtime.camera;
+      cam.fov = this.settings.fov;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  private handleCapturePhoto(): void {
+    const exposure =
+      this.photoFilter === 'cinematic' ? 1.18 : this.photoFilter === 'golden' ? 1.32 : 1.08;
+    const cam = this.runtime.camera;
+    const prevFov = cam.fov;
+    if (this.photoFilter === 'cinematic') {
+      cam.fov = Math.max(42, this.settings.fov - 10);
+      cam.updateProjectionMatrix();
+    }
+    const dataUrl = this.runtime.captureScreenshot(exposure);
+    if (this.photoFilter === 'cinematic') {
+      cam.fov = prevFov;
+      cam.updateProjectionMatrix();
+    }
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `astraea-photo-${Date.now()}.png`;
+    link.click();
+    this.sound.playDiscoveryChime();
+  }
+
+  private persistProfileAndRun(isRunEnd = false, defeatedBossRealm?: RealmId): void {
+    const scoreDelta = Math.max(0, this.state.score - this.lastScoredCredits);
+    let nextHangar = this.profile.hangar;
+    if (scoreDelta > 0) {
+      nextHangar = awardCredits(nextHangar, Math.round(scoreDelta * 0.2));
+      this.lastScoredCredits = this.state.score;
+    }
+    const baseProfile: GalacticProfile = { ...this.profile, hangar: nextHangar };
+    const merged = mergeRunIntoProfile(baseProfile, this.state, this.odyssey, {
       isRunEnd,
+      defeatedBossRealm,
     });
     this.profile = merged.profile;
     saveProfile(this.profile);
     this.hud.renderCodex(this.profile);
+    this.hud.renderHangar(this.profile.hangar);
 
     if (merged.newlyUnlocked.length > 0) {
       const def = getAchievementDef(merged.newlyUnlocked[0]);
@@ -712,6 +882,14 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.clearAiWaypointAndBeacon();
 
     this.state = startNewRun(this.state);
+    const bonuses = computeShipBonuses(this.profile.hangar);
+    const upgradedMax = 5 + bonuses.bonusMaxHp;
+    this.state = { ...this.state, maxHp: upgradedMax, hp: upgradedMax };
+    this.lastScoredCredits = 0;
+    this.realmKills = 0;
+    this.activeBoss = null;
+    this.defeatedBossesThisRun.clear();
+    this.hud.syncBossHud(null);
     this.resetShipToSpawn(0);
     this.buildRealmWorld('helios');
     this.hud.hideOdysseyChoiceModal();
@@ -912,6 +1090,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
   private buildRealmWorld(realmId: RealmId): void {
     this.clearDynamicEntities();
     this.lastVisitedPlanetName = '';
+    this.realmKills = 0;
+    this.activeBoss = null;
+    this.bossPhaseShown = 1;
+    this.hud.syncBossHud(null);
 
     const cfg = getRealmConfig(realmId);
     const scene = this.runtime.scene;
@@ -1173,6 +1355,17 @@ export class SpaceAdventureScript extends THREE.Object3D {
       boostActive: this.wasBoosting,
     });
 
+    if (this.photoModeActive) {
+      const cam = this.runtime.camera;
+      const ox = Math.sin(this.photoOrbitYaw) * Math.cos(this.photoOrbitPitch) * this.photoOrbitDist;
+      const oy = Math.sin(this.photoOrbitPitch) * this.photoOrbitDist;
+      const oz = Math.cos(this.photoOrbitYaw) * Math.cos(this.photoOrbitPitch) * this.photoOrbitDist;
+      cam.position.set(this.shipPos.x + ox, this.shipPos.y + oy, this.shipPos.z + oz);
+      cam.lookAt(this.shipPos);
+      this.input.endFrame();
+      return;
+    }
+
     if (this.state.phase === 'title') {
       this.animateTitleBackdrop(dt);
       this.input.endFrame();
@@ -1316,10 +1509,20 @@ export class SpaceAdventureScript extends THREE.Object3D {
       return;
     }
 
+    if (this.input.consumeJustPressed('KeyV')) {
+      this.handleTogglePhotoMode();
+      return;
+    }
+
     if (this.input.consumeJustPressed('Escape')) {
+      if (this.photoModeActive) {
+        this.handleTogglePhotoMode();
+        return;
+      }
       if (this.hud.isAnyOverlayOpen()) {
         this.hud.setSettingsOpen(false);
         this.hud.setCodexOpen(false);
+        this.hud.setHangarOpen(false);
         return;
       }
       if (this.hud.isCommsOpen()) {
@@ -1457,8 +1660,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
       1,
     );
 
-    // Interstellar cruise & hyper-drive boost speeds scaled by Odyssey Captain Protocol upgrades
-    const baseSpeed = (boostActive ? 185 : 64) * this.odyssey.speedMult;
+    // Interstellar cruise & hyper-drive boost speeds scaled by Odyssey & Hangar upgrades
+    const bonuses = computeShipBonuses(this.profile.hangar);
+    const baseSpeed = (boostActive ? 185 : 64) * this.odyssey.speedMult * bonuses.speedMult;
     const forwardInput = boostActive ? 1.0 : thrustFwd;
 
     _v1.set(0, 0, 0)
@@ -1676,37 +1880,44 @@ export class SpaceAdventureScript extends THREE.Object3D {
   }
 
   private firePlayerPlasma(): void {
-    this.fireCooldown = 0.13;
+    const bonuses = computeShipBonuses(this.profile.hangar);
+    this.fireCooldown = 0.13 * bonuses.fireCooldownMult;
     this.muzzleToggle = !this.muzzleToggle;
     this.shipSquash = 0.94;
     this.sound.playPlasmaShot();
     this.input.triggerHaptic(32, 0.18, 0.12);
     this.hud.flashReticle(false);
 
-    const localMuzzle = this.muzzleToggle ? this.shipRig.muzzleLeft : this.shipRig.muzzleRight;
-    const origin = _v1.copy(localMuzzle).applyQuaternion(this.shipRig.group.quaternion).add(this.shipPos);
-    const bestDir = _v2.subVectors(this.aimWorldTarget, origin).normalize();
+    const muzzles = bonuses.twinPlasma
+      ? [this.shipRig.muzzleLeft, this.shipRig.muzzleRight]
+      : [this.muzzleToggle ? this.shipRig.muzzleLeft : this.shipRig.muzzleRight];
 
-    const bolt = new THREE.Mesh(this.playerBoltGeo, this.playerBoltMat);
-    bolt.position.copy(origin);
-    bolt.quaternion.setFromUnitVectors(_v3.set(0, 0, -1), bestDir);
-    this.add(bolt);
+    for (const localMuzzle of muzzles) {
+      const origin = _v1.copy(localMuzzle).applyQuaternion(this.shipRig.group.quaternion).add(this.shipPos);
+      const bestDir = _v2.subVectors(this.aimWorldTarget, origin).normalize();
 
-    this.projectiles.push({
-      mesh: bolt,
-      velocity: bestDir.clone().multiplyScalar(165),
-      life: 1.25,
-      fromPlayer: true,
-      damage: 1,
-      radius: 1.4,
-    });
+      const bolt = new THREE.Mesh(this.playerBoltGeo, this.playerBoltMat);
+      bolt.position.copy(origin);
+      bolt.quaternion.setFromUnitVectors(_v3.set(0, 0, -1), bestDir);
+      this.add(bolt);
 
-    this.particles.emitBurst(origin, 4, 0x45f0ff, 2, 7, 0.32, 0.16);
+      this.projectiles.push({
+        mesh: bolt,
+        velocity: bestDir.clone().multiplyScalar(165),
+        life: 1.25,
+        fromPlayer: true,
+        damage: bonuses.boltDamage,
+        radius: 1.4,
+      });
+
+      this.particles.emitBurst(origin, 4, this.playerBoltMat.color.getHex(), 2, 7, 0.32, 0.16);
+    }
   }
 
   private triggerScannerPulse(): void {
     if (this.scannerCooldown > 0) return;
-    this.scannerCooldown = 1.25;
+    const bonuses = computeShipBonuses(this.profile.hangar);
+    this.scannerCooldown = 1.25 * bonuses.scannerCooldownMult;
     this.scannerActive = true;
     this.scannerRadius = 3;
     this.scannerOrigin.copy(this.shipPos);
@@ -1726,8 +1937,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
     if (!this.scannerActive) return;
 
-    const maxRange = 380 * this.odyssey.scannerRangeMult;
-    this.scannerRadius += 260 * this.odyssey.scannerRangeMult * dt;
+    const bonuses = computeShipBonuses(this.profile.hangar);
+    const maxRange = 380 * this.odyssey.scannerRangeMult * bonuses.scannerRangeMult;
+    this.scannerRadius += 260 * this.odyssey.scannerRangeMult * bonuses.scannerRangeMult * dt;
     this.scannerPulse.mesh.scale.setScalar(this.scannerRadius);
     const frac = Math.max(0, 1 - this.scannerRadius / maxRange);
     this.scannerPulse.material.uniforms.uOpacity.value = frac * 0.65;
@@ -1913,8 +2125,55 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
   }
 
+  private spawnRealmBoss(realmId: RealmId): void {
+    const bossDef = getRealmBoss(realmId);
+    const rig = createBossMesh(realmId, bossDef.accentHex, bossDef.coreHex, this.hullBumpTex);
+    const pt = computeFrontArcSpawnPosition(this.shipPos, this.shipYaw, 68, 0.5, 0.55);
+    rig.group.position.set(pt.x, pt.y, pt.z);
+    this.add(rig.group);
+
+    const entity: EnemyEntity = {
+      id: this.nextEnemyId++,
+      archetype: 'dreadnought',
+      isBoss: true,
+      bossDef,
+      rig,
+      hp: bossDef.maxHp,
+      maxHp: bossDef.maxHp,
+      radius: 7.4,
+      velocity: new THREE.Vector3(),
+      phase: 'patrol',
+      phaseTimer: 0,
+      cooldownTimer: 2.2,
+      hitFlashTimer: 0,
+      orbitSign: 1,
+      chargeDir: new THREE.Vector3(0, 0, 1),
+    };
+    this.enemies.push(entity);
+    this.activeBoss = entity;
+    this.bossPhaseShown = 1;
+    this.sound.playWarpUnlock();
+    this.hud.showBanner(`⚠ DİYAR MUHAFIZI: ${bossDef.name}`, 4200);
+    this.hud.syncBossHud({
+      name: bossDef.name,
+      hp: entity.hp,
+      maxHp: entity.maxHp,
+      phase: 1,
+      accentCss: hexToCss(bossDef.accentHex),
+    });
+  }
+
   private updateEnemies(dt: number): void {
     const cfg = getRealmConfig(this.state.realm);
+    const bossDef = getRealmBoss(this.state.realm);
+    if (
+      this.state.mode === 'combat' &&
+      !this.activeBoss &&
+      !this.defeatedBossesThisRun.has(this.state.realm) &&
+      this.realmKills >= bossDef.spawnAfterKills
+    ) {
+      this.spawnRealmBoss(this.state.realm);
+    }
 
     _euler.set(this.shipPitch, this.shipYaw, 0, 'YXZ');
     _quat.setFromEuler(_euler);
@@ -2107,9 +2366,24 @@ export class SpaceAdventureScript extends THREE.Object3D {
           teleMat.opacity = 0.25 + p * 0.65;
           if (e.phaseTimer <= 0) {
             teleMat.opacity = 0;
-            e.phase = 'attack';
-            e.phaseTimer = 0.75;
-            e.velocity.copy(e.chargeDir).multiplyScalar(42 * cfg.enemySpeedScale);
+            if (e.isBoss) {
+              const phase = getBossPhase(e.hp, e.maxHp);
+              const spreadCount = phase === 2 ? 5 : 3;
+              const spreadStep = phase === 2 ? 0.14 : 0.18;
+              const half = (spreadCount - 1) / 2;
+              for (let s = 0; s < spreadCount; s++) {
+                const angle = (s - half) * spreadStep;
+                const vDir = e.chargeDir.clone().applyAxisAngle(_up, angle).normalize();
+                this.fireEnemyBolt(e.rig.group.position, vDir, phase === 2 ? 56 : 48, true);
+              }
+              this.tokenPool.release(e.id);
+              e.phase = 'recover';
+              e.phaseTimer = phase === 2 ? 1.1 : 1.7;
+            } else {
+              e.phase = 'attack';
+              e.phaseTimer = 0.75;
+              e.velocity.copy(e.chargeDir).multiplyScalar(42 * cfg.enemySpeedScale);
+            }
           }
         } else if (e.phase === 'attack') {
           e.phaseTimer -= dt;
@@ -2200,16 +2474,56 @@ export class SpaceAdventureScript extends THREE.Object3D {
             enemy.velocity.addScaledVector(p.velocity, 0.06);
             this.hud.flashReticle(true);
 
+            if (enemy.isBoss && enemy.bossDef) {
+              const phase = getBossPhase(enemy.hp, enemy.maxHp);
+              if (phase === 2 && this.bossPhaseShown === 1) {
+                this.bossPhaseShown = 2;
+                this.hud.showBanner(`⚠ ${enemy.bossDef.name} · FAZ II ÖFKE`, 3200);
+                this.sound.playTelegraphCharge();
+              }
+              this.hud.syncBossHud({
+                name: enemy.bossDef.name,
+                hp: Math.max(0, enemy.hp),
+                maxHp: enemy.maxHp,
+                phase,
+                accentCss: hexToCss(enemy.bossDef.accentHex),
+              });
+            }
+
             if (enemy.hp <= 0) {
               this.tokenPool.release(enemy.id);
               enemy.phase = 'ko';
-              enemy.phaseTimer = 0.38;
+              enemy.phaseTimer = enemy.isBoss ? 0.85 : 0.38;
               (enemy.rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0;
 
-              const heavy = enemy.archetype === 'dreadnought';
+              const heavy = enemy.archetype === 'dreadnought' || Boolean(enemy.isBoss);
               const res = recordEnemyDestroyed(this.state, enemy.archetype);
               this.state = res.state;
-              this.saveBestScore(this.state.bestScore);
+              this.realmKills += 1;
+
+              if (enemy.isBoss && enemy.bossDef) {
+                const bDef = enemy.bossDef;
+                this.defeatedBossesThisRun.add(bDef.realm);
+                this.activeBoss = null;
+                this.hud.syncBossHud(null);
+                this.state = {
+                  ...this.state,
+                  score: this.state.score + bDef.scoreReward,
+                  bestScore: Math.max(this.state.bestScore, this.state.score + bDef.scoreReward),
+                };
+                this.profile = {
+                  ...this.profile,
+                  hangar: awardCredits(this.profile.hangar, bDef.creditReward),
+                };
+                this.hud.showBanner(
+                  `★ ${bDef.name} YOK EDİLDİ (+${bDef.scoreReward} · +${bDef.creditReward} KREDİ)`,
+                  4200,
+                );
+                this.input.triggerHaptic(220, 0.9, 0.65);
+                this.persistProfileAndRun(false, bDef.realm);
+              } else {
+                this.saveBestScore(this.state.bestScore);
+              }
 
               this.sound.playEnemyExplosion(heavy);
               this.hitstopTimer = heavy ? 0.055 : 0.035;
@@ -2470,7 +2784,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.radarBlips.push({
         dx: e.rig.group.position.x - this.shipPos.x,
         dz: e.rig.group.position.z - this.shipPos.z,
-        kind: 'enemy',
+        kind: e.isBoss ? 'boss' : 'enemy',
+        color: e.isBoss && e.bossDef ? hexToCss(e.bossDef.accentHex) : undefined,
       });
     }
 

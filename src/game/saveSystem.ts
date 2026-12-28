@@ -1,5 +1,6 @@
 import type { GameRunState, RealmId } from './spaceRules';
 import type { OdysseyState } from './odysseyStory';
+import { createDefaultHangar, sanitizeHangar, type HangarState } from './hangarSystem.ts';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
@@ -23,7 +24,9 @@ export type AchievementId =
   | 'planet_atlas'
   | 'ace_pilot'
   | 'odyssey_victor'
-  | 'flawless_combat';
+  | 'flawless_combat'
+  | 'boss_slayer'
+  | 'four_sovereigns';
 
 export interface AchievementDef {
   readonly id: AchievementId;
@@ -45,8 +48,10 @@ export interface GalacticProfile {
   discoveredPlanets: string[];
   discoveredWonders: string[];
   visitedRealms: RealmId[];
+  defeatedBossRealms: RealmId[];
   decodedAiSignalsTotal: number;
   unlockedAchievements: AchievementId[];
+  hangar: HangarState;
 }
 
 export interface SavedRunPayload {
@@ -113,6 +118,18 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     glyph: '⛨',
     title: 'Hasarsız Zafer',
     description: 'Savaş Modunda hiç hasar almadan zafere ulaş.',
+  },
+  {
+    id: 'boss_slayer',
+    glyph: '⚔',
+    title: 'Hükümdar Avcısı',
+    description: 'İlk kez bir Diyar Muhafızı (Boss) yok et.',
+  },
+  {
+    id: 'four_sovereigns',
+    glyph: '♛',
+    title: 'Dört Hükümdar Fatihi',
+    description: 'Dört yıldız diyarındaki tüm muhafızları alt et.',
   },
 ];
 
@@ -210,8 +227,10 @@ export function createDefaultProfile(bestScore = 0): GalacticProfile {
     discoveredPlanets: [],
     discoveredWonders: [],
     visitedRealms: ['helios'],
+    defeatedBossRealms: [],
     decodedAiSignalsTotal: 0,
     unlockedAchievements: [],
+    hangar: createDefaultHangar(),
   };
 }
 
@@ -228,6 +247,9 @@ export function sanitizeProfile(raw: unknown, legacyBest = 0): GalacticProfile {
   const unlockedAchievements = uniqueStrings(obj.unlockedAchievements, 32).filter(
     (id): id is AchievementId => validAchSet.has(id),
   );
+  const defeatedBossRealms = uniqueStrings(obj.defeatedBossRealms, 16).filter(
+    (r): r is RealmId => VALID_REALMS.includes(r as RealmId),
+  );
 
   return {
     bestScore: Math.max(
@@ -239,8 +261,10 @@ export function sanitizeProfile(raw: unknown, legacyBest = 0): GalacticProfile {
     discoveredPlanets: uniqueStrings(obj.discoveredPlanets, 64),
     discoveredWonders: uniqueStrings(obj.discoveredWonders, 64),
     visitedRealms: visitedRealmsRaw,
+    defeatedBossRealms,
     decodedAiSignalsTotal: Math.round(clampNum(obj.decodedAiSignalsTotal, 0, 999_999, 0)),
     unlockedAchievements,
+    hangar: sanitizeHangar(obj.hangar),
   };
 }
 
@@ -270,6 +294,8 @@ export function evaluateNewAchievements(
       runState.outcome === 'victory' &&
       runState.damageTaken === 0,
   );
+  check('boss_slayer', profile.defeatedBossRealms.length >= 1);
+  check('four_sovereigns', profile.defeatedBossRealms.length >= 4);
 
   return newlyUnlocked;
 }
@@ -278,7 +304,11 @@ export function mergeRunIntoProfile(
   profile: GalacticProfile,
   state: GameRunState,
   odyssey: OdysseyState,
-  options: { isRunEnd?: boolean; newDecodedSignals?: number } = {},
+  options: {
+    isRunEnd?: boolean;
+    newDecodedSignals?: number;
+    defeatedBossRealm?: RealmId;
+  } = {},
 ): { profile: GalacticProfile; newlyUnlocked: AchievementId[] } {
   const planetSet = new Set(profile.discoveredPlanets);
   for (const list of Object.values(odyssey.visitedPlanetsByRealm)) {
@@ -297,6 +327,11 @@ export function mergeRunIntoProfile(
     if (VALID_REALMS.includes(r)) realmSet.add(r);
   }
 
+  const bossSet = new Set<RealmId>(profile.defeatedBossRealms);
+  if (options.defeatedBossRealm && VALID_REALMS.includes(options.defeatedBossRealm)) {
+    bossSet.add(options.defeatedBossRealm);
+  }
+
   const next: GalacticProfile = {
     bestScore: Math.max(profile.bestScore, state.bestScore, state.score),
     totalRuns: profile.totalRuns + (options.isRunEnd ? 1 : 0),
@@ -304,9 +339,11 @@ export function mergeRunIntoProfile(
     discoveredPlanets: Array.from(planetSet),
     discoveredWonders: Array.from(wonderSet),
     visitedRealms: Array.from(realmSet),
+    defeatedBossRealms: Array.from(bossSet),
     decodedAiSignalsTotal:
       profile.decodedAiSignalsTotal + Math.max(0, Math.round(options.newDecodedSignals ?? 0)),
     unlockedAchievements: [...profile.unlockedAchievements],
+    hangar: profile.hangar,
   };
 
   const newlyUnlocked = evaluateNewAchievements(next, state);

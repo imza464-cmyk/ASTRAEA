@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { CosmicWonderStyle, EnemyArchetype } from './spaceRules';
+import type { CosmicWonderStyle, EnemyArchetype, RealmId } from './spaceRules';
+import type { ShipSkinDef } from './hangarSystem';
 
 export interface PlayerShipRig {
   group: THREE.Group;
@@ -9,6 +10,7 @@ export interface PlayerShipRig {
   reactorCore: THREE.Mesh;
   engineLight: THREE.PointLight;
   shieldShell: THREE.Mesh;
+  glowMaterial: THREE.MeshStandardMaterial;
   hullMaterials: THREE.MeshStandardMaterial[];
   muzzleLeft: THREE.Vector3;
   muzzleRight: THREE.Vector3;
@@ -1241,6 +1243,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
     uniforms: {
       uTime: { value: 0 },
       uBoost: { value: 0 },
+      uBaseColor: { value: new THREE.Color(0x38d9f5) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -1257,6 +1260,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
     fragmentShader: `
       uniform float uTime;
       uniform float uBoost;
+      uniform vec3 uBaseColor;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
@@ -1266,7 +1270,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
         float mach = 0.72 + 0.28 * sin(along * 26.0 + uTime * 34.0);
         float coreFade = pow(along, 1.45);
         float edge = pow(abs(dot(vNormal, vViewDir)), 0.7);
-        vec3 baseCyan = mix(vec3(0.16, 0.55, 1.0), vec3(0.45, 0.96, 1.0), along);
+        vec3 baseCyan = mix(uBaseColor * 0.55, uBaseColor * 1.15, along);
         vec3 boostGold = mix(vec3(1.0, 0.55, 0.16), vec3(1.0, 0.92, 0.58), along);
         vec3 col = mix(baseCyan, boostGold, uBoost);
         col = mix(col, vec3(0.84, 0.95, 1.0), smoothstep(0.78, 1.0, along) * 0.42);
@@ -1603,6 +1607,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
     reactorCore,
     engineLight,
     shieldShell,
+    glowMaterial: cyanGlowMat,
     hullMaterials: [ceramicHullMat, alloyArmorMat, goldAlloyMat],
     muzzleLeft: new THREE.Vector3(-3.15, -0.02, -0.6),
     muzzleRight: new THREE.Vector3(3.15, -0.02, -0.6),
@@ -2468,4 +2473,124 @@ export function createScannerPulseMesh(): ScannerPulseRig {
   mesh.visible = false;
   mesh.name = 'CosmicScannerPulse';
   return { mesh, material };
+}
+
+export function applyShipSkin(rig: PlayerShipRig, skin: ShipSkinDef): void {
+  if (rig.hullMaterials[0]) rig.hullMaterials[0].color.setHex(skin.hullHex);
+  if (rig.hullMaterials[1]) rig.hullMaterials[1].color.setHex(skin.armorHex);
+  if (rig.hullMaterials[2]) rig.hullMaterials[2].color.setHex(skin.trimHex);
+  rig.glowMaterial.color.setHex(skin.glowHex);
+  rig.glowMaterial.emissive.setHex(skin.glowHex);
+  rig.thrusterMat.uniforms.uBaseColor.value.setHex(skin.glowHex);
+  rig.engineLight.color.setHex(skin.glowHex);
+}
+
+/**
+ * Towering composite Realm Boss warship (~3.2× dreadnought scale) with
+ * counter-rotating energy halos, heavy pylons, and pulsing reactor core.
+ */
+export function createBossMesh(
+  realmId: RealmId,
+  accentHex: number,
+  coreHex: number,
+  hullBump: THREE.CanvasTexture,
+): EnemyMeshRig {
+  const group = new THREE.Group();
+  group.name = `ASTRAEA_Boss_${realmId}`;
+  const spinParts: THREE.Object3D[] = [];
+  const hitFlashMaterials: THREE.MeshStandardMaterial[] = [];
+  const baseEmissiveColors: number[] = [];
+
+  const registerMat = (mat: THREE.MeshStandardMaterial) => {
+    hitFlashMaterials.push(mat);
+    baseEmissiveColors.push(mat.emissive.getHex());
+    return mat;
+  };
+
+  const armorMat = registerMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e2230,
+      bumpMap: hullBump,
+      bumpScale: 0.04,
+      metalness: 0.85,
+      roughness: 0.3,
+      emissive: 0x05070c,
+      emissiveIntensity: 0.2,
+    }),
+  );
+
+  const trimMat = registerMat(
+    new THREE.MeshStandardMaterial({
+      color: accentHex,
+      emissive: accentHex,
+      emissiveIntensity: 0.85,
+      metalness: 0.72,
+      roughness: 0.22,
+    }),
+  );
+
+  const coreMat = registerMat(
+    new THREE.MeshStandardMaterial({
+      color: coreHex,
+      emissive: coreHex,
+      emissiveIntensity: 1.45,
+      roughness: 0.12,
+      metalness: 0.15,
+    }),
+  );
+
+  // Main dreadnought-class armored hull monolith
+  const hull = new THREE.Mesh(new THREE.OctahedronGeometry(4.6, 1), armorMat);
+  hull.scale.set(1.25, 0.72, 1.35);
+  group.add(hull);
+
+  // Central reactor eye
+  const coreMesh = new THREE.Mesh(new THREE.SphereGeometry(1.9, 20, 16), coreMat);
+  coreMesh.position.set(0, 0, 2.8);
+  group.add(coreMesh);
+
+  // Side wing pylons + weapon pods
+  for (const side of [-1, 1]) {
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.5, 6.2), armorMat);
+    pylon.position.set(side * 6.2, 0, -0.4);
+    pylon.rotation.z = side * -0.18;
+    group.add(pylon);
+
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, 7.6), trimMat);
+    blade.position.set(side * 7.8, 0.4, 0.8);
+    group.add(blade);
+  }
+
+  // Counter-rotating energy rings
+  const ringOuter = new THREE.Mesh(new THREE.TorusGeometry(8.8, 0.36, 10, 48), trimMat);
+  ringOuter.rotation.x = Math.PI * 0.12;
+  group.add(ringOuter);
+  spinParts.push(ringOuter);
+
+  const ringInner = new THREE.Mesh(new THREE.TorusGeometry(6.3, 0.26, 8, 36), coreMat);
+  ringInner.rotation.y = Math.PI * 0.35;
+  group.add(ringInner);
+  spinParts.push(ringInner);
+
+  const telegraphMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(3.4, 18, 14),
+    new THREE.MeshBasicMaterial({
+      color: coreHex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  telegraphMesh.position.set(0, 0, 3.8);
+  group.add(telegraphMesh);
+
+  return {
+    group,
+    coreMesh,
+    spinParts,
+    telegraphMesh,
+    hitFlashMaterials,
+    baseEmissiveColors,
+  };
 }
