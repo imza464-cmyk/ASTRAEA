@@ -19,6 +19,12 @@ import {
   type UpgradeId,
 } from './hangarSystem';
 import {
+  createInitialCosmicEventState,
+  getCosmicEventDef,
+  tickCosmicEvents,
+} from './cosmicEvents';
+import { downloadMissionCardPng } from './missionCard';
+import {
   clearSavedRun,
   createDefaultSettings,
   getAchievementDef,
@@ -35,6 +41,7 @@ import {
   saveSettings,
   type GalacticProfile,
   type GameSettings,
+  type LocalBeaconItem,
   type SavedRunPayload,
 } from './saveSystem';
 import {
@@ -284,6 +291,21 @@ export class SpaceAdventureScript extends THREE.Object3D {
   private lastAutoSaveAt = 0;
   private lastFpsUpdateAt = 0;
   private lastScoredCredits = 0;
+  private cosmicEventState = createInitialCosmicEventState();
+  private readonly eventMeteors: {
+    mesh: THREE.Mesh;
+    vel: THREE.Vector3;
+    life: number;
+    collected: boolean;
+  }[] = [];
+  private readonly communityBeacons3D: {
+    beacon: LocalBeaconItem;
+    mesh: THREE.Group;
+    read: boolean;
+  }[] = [];
+  private tutMoved = false;
+  private tutBoosted = false;
+  private tutActed = false;
   private realmKills = 0;
   private activeBoss: EnemyEntity | null = null;
   private bossPhaseShown: 1 | 2 = 1;
@@ -578,6 +600,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
       onPostBeacon: (msg) => {
         void this.handlePostBeacon(msg);
       },
+      onSkipTutorial: () => this.completeTutorial(false),
+      onDownloadMissionCard: () => this.handleDownloadMissionCard(),
     });
     setApiBaseUrl(this.settings.apiBaseUrl);
     this.applySettingsToSystems();
@@ -649,6 +673,127 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.settings.musicVolume,
       this.settings.sfxVolume,
     );
+    this.sound.setVoiceEnabled(this.settings.voiceEnabled);
+  }
+
+  private completeTutorial(awardBonus: boolean): void {
+    if (this.profile.tutorialCompleted) return;
+    this.profile = {
+      ...this.profile,
+      tutorialCompleted: true,
+      hangar: awardBonus ? awardCredits(this.profile.hangar, 150) : this.profile.hangar,
+    };
+    saveProfile(this.profile);
+    this.hud?.syncTutorial(null);
+    this.hud?.renderHangar(this.profile.hangar);
+    if (awardBonus) {
+      this.sound.playAchievementChime();
+      this.hud?.showBanner('★ PİLOT EĞİTİMİ TAMAMLANDI (+150 KREDİ)', 3200);
+    }
+  }
+
+  private handleDownloadMissionCard(): void {
+    const branchDef = getOdysseyBranchDef(this.odyssey.branch);
+    const secs = Math.max(0, Math.floor(this.state.elapsedSeconds));
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(secs % 60).padStart(2, '0');
+    downloadMissionCardPng({
+      captain: this.settings.captainName || 'KAPTAN',
+      outcome: this.state.outcome === 'victory' ? 'victory' : 'defeat',
+      mode: this.state.mode,
+      score: Math.max(this.state.score, this.state.bestScore),
+      bestScore: this.profile.bestScore,
+      doctrineTitle: branchDef.title,
+      doctrineColor: branchDef.colorCss,
+      realmsVisited: this.state.visitedRealms.length,
+      planetsCount: this.profile.discoveredPlanets.length,
+      wondersCount: this.profile.discoveredWonders.length,
+      bossesDefeated: this.profile.defeatedBossRealms.length,
+      elapsedText: `${mm}:${ss}`,
+    });
+  }
+
+  private clearEventMeteorsAndBeacons(): void {
+    for (const m of this.eventMeteors) {
+      this.remove(m.mesh);
+      m.mesh.geometry.dispose();
+      (m.mesh.material as THREE.Material).dispose();
+    }
+    this.eventMeteors.length = 0;
+
+    for (const cb of this.communityBeacons3D) {
+      this.remove(cb.mesh);
+      cb.mesh.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          (obj.material as THREE.Material).dispose();
+        }
+      });
+    }
+    this.communityBeacons3D.length = 0;
+  }
+
+  private spawnCommunityBeacon3D(beacon: LocalBeaconItem): void {
+    if (this.communityBeacons3D.length >= 6) return;
+    const grp = new THREE.Group();
+    const crystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.15, 0),
+      new THREE.MeshBasicMaterial({ color: 0x2ce6a8 }),
+    );
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(2.1, 0.14, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0x7effd4, transparent: true, opacity: 0.72 }),
+    );
+    halo.rotation.x = Math.PI / 2;
+    grp.add(crystal, halo);
+    grp.position.set(beacon.x, beacon.y, beacon.z);
+    this.add(grp);
+    this.communityBeacons3D.push({ beacon, mesh: grp, read: false });
+  }
+
+  private async loadRealmBeacons3D(realmId: RealmId): Promise<void> {
+    let list: LocalBeaconItem[] = [];
+    try {
+      const res = await fetchRealmBeacons(realmId);
+      list = Array.isArray(res?.beacons) ? res.beacons : loadLocalBeacons(realmId);
+    } catch {
+      list = loadLocalBeacons(realmId);
+    }
+    if (this.state.realm !== realmId) return;
+    for (const b of list.slice(0, 6)) {
+      if (!this.communityBeacons3D.some((c) => c.beacon.id === b.id)) {
+        this.spawnCommunityBeacon3D(b);
+      }
+    }
+  }
+
+  private spawnGoldenMeteors(): void {
+    for (let i = 0; i < 4; i++) {
+      const geo = new THREE.OctahedronGeometry(1.75, 0);
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffd866,
+        emissive: 0xffa824,
+        emissiveIntensity: 0.9,
+        roughness: 0.25,
+        metalness: 0.65,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      const pt = computeFrontArcSpawnPosition(
+        this.shipPos,
+        this.shipYaw,
+        46 + i * 24,
+        0.2 + i * 0.2,
+        0.4 + (i % 2) * 0.2,
+      );
+      mesh.position.set(pt.x, pt.y, pt.z);
+      this.add(mesh);
+      this.eventMeteors.push({
+        mesh,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 4),
+        life: 20,
+        collected: false,
+      });
+    }
   }
 
   private async refreshNetworkModal(): Promise<void> {
@@ -658,6 +803,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
         fetchLeaderboard('all'),
         fetchRealmBeacons(this.state.realm),
       ]);
+      if (!Array.isArray(lb.entries) || !Array.isArray(bcn.beacons)) {
+        throw new Error('Invalid API payload');
+      }
       this.hud.renderNetwork('server', lb.entries, bcn.beacons, realmCfg.name);
     } catch {
       this.hud.renderNetwork(
@@ -702,6 +850,13 @@ export class SpaceAdventureScript extends THREE.Object3D {
       z: Math.round(this.shipPos.z),
     };
     saveLocalBeacon({ id: `local_${Date.now()}`, ...beacon, createdAt: Date.now() });
+    this.spawnCommunityBeacon3D({
+      id: `local_${Date.now()}`,
+      ...beacon,
+      x: beacon.x + 8,
+      z: beacon.z - 14,
+      createdAt: Date.now(),
+    });
     try {
       await postRealmBeacon(beacon);
       this.hud.showBanner('YÖRÜNGE FENERİ GALAKSİ AĞINA BIRAKILDI', 2800);
@@ -1179,7 +1334,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.realmKills = 0;
     this.activeBoss = null;
     this.bossPhaseShown = 1;
+    this.clearEventMeteorsAndBeacons();
     this.hud?.syncBossHud(null);
+    this.hud?.syncCosmicEvent(null);
+    void this.loadRealmBeacons3D(realmId);
 
     const cfg = getRealmConfig(realmId);
     const scene = this.runtime.scene;
@@ -1534,6 +1692,91 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
 
     this.checkRealmPortals(dt);
+
+    // Dynamic Cosmic Events
+    const evStep = tickCosmicEvents(this.cosmicEventState, dt, this.state.realm);
+    this.cosmicEventState = evStep.state;
+    if (evStep.startedEvent) {
+      const def = getCosmicEventDef(evStep.startedEvent);
+      this.hud.showBanner(`◈ KOZMİK OLAY: ${def.title} · ${def.subtitle}`, 4200);
+      this.sound.playDiscoveryChime();
+      this.sound.speak(def.voiceLine);
+      if (evStep.startedEvent === 'solar_surge') {
+        this.state = { ...this.state, boost: 100, boostOverheated: false, score: this.state.score + 250 };
+      } else if (evStep.startedEvent === 'meteor_shower') {
+        this.spawnGoldenMeteors();
+      } else if (evStep.startedEvent === 'ion_storm' && this.state.mode === 'combat') {
+        this.state = { ...this.state, hp: Math.min(this.state.maxHp, this.state.hp + 1) };
+      }
+    }
+    if (this.cosmicEventState.activeEvent) {
+      const def = getCosmicEventDef(this.cosmicEventState.activeEvent);
+      this.hud.syncCosmicEvent({
+        title: def.title,
+        subtitle: def.subtitle,
+        remainingSec: this.cosmicEventState.remainingSec,
+        accentCss: def.accentCss,
+      });
+    } else {
+      this.hud.syncCosmicEvent(null);
+    }
+
+    // Update golden event meteors
+    for (let i = this.eventMeteors.length - 1; i >= 0; i--) {
+      const m = this.eventMeteors[i];
+      m.life -= dt;
+      m.mesh.position.addScaledVector(m.vel, dt);
+      m.mesh.rotation.y += dt * 1.8;
+      m.mesh.rotation.x += dt * 0.9;
+      if (!m.collected && this.shipPos.distanceTo(m.mesh.position) <= 9.5) {
+        m.collected = true;
+        this.state = { ...this.state, score: this.state.score + 200 };
+        this.profile = { ...this.profile, hangar: awardCredits(this.profile.hangar, 80) };
+        this.particles.emitBurst(m.mesh.position, 18, 0xffd866, 6, 20, 0.55, 0.45);
+        this.sound.playRelicCollect();
+        this.hud.showBanner('★ ALTIN METEOR TOPLANDI (+200 · +80 KREDİ)', 2400);
+        this.persistProfileAndRun(false);
+      }
+      if (m.collected || m.life <= 0) {
+        this.remove(m.mesh);
+        m.mesh.geometry.dispose();
+        (m.mesh.material as THREE.Material).dispose();
+        this.eventMeteors.splice(i, 1);
+      }
+    }
+
+    // Animate & detect proximity to 3D community orbit beacons
+    for (const cb of this.communityBeacons3D) {
+      cb.mesh.rotation.y += dt * 1.2;
+      if (!cb.read && this.shipPos.distanceTo(cb.mesh.position) <= 24) {
+        cb.read = true;
+        this.sound.playDiscoveryChime();
+        this.hud.showDiscoveryLog(
+          `◈ ${cb.beacon.captain} · YÖRÜNGE FENERİ`,
+          cb.beacon.message,
+          5200,
+          'GALAKSİ AĞI MESAJI',
+        );
+      }
+    }
+
+    // Interactive pilot onboarding checklist
+    if (!this.profile.tutorialCompleted && this.state.phase === 'playing') {
+      if (this.shipVel.length() > 14) this.tutMoved = true;
+      if (boostActive) this.tutBoosted = true;
+      if (this.scannerActive || this.fireCooldown > 0) this.tutActed = true;
+      if (this.tutMoved && this.tutBoosted && this.tutActed) {
+        this.completeTutorial(true);
+      } else {
+        this.hud.syncTutorial({
+          moved: this.tutMoved,
+          boosted: this.tutBoosted,
+          acted: this.tutActed,
+        });
+      }
+    } else {
+      this.hud.syncTutorial(null);
+    }
 
     this.hud.syncState(this.state);
     this.lastHudRadarTick += dt;
@@ -2025,8 +2268,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
     if (!this.scannerActive) return;
 
     const bonuses = computeShipBonuses(this.profile.hangar);
-    const maxRange = 380 * this.odyssey.scannerRangeMult * bonuses.scannerRangeMult;
-    this.scannerRadius += 260 * this.odyssey.scannerRangeMult * bonuses.scannerRangeMult * dt;
+    const stormMult = this.cosmicEventState.activeEvent === 'ion_storm' ? 1.35 : 1.0;
+    const maxRange = 380 * this.odyssey.scannerRangeMult * bonuses.scannerRangeMult * stormMult;
+    this.scannerRadius += 260 * this.odyssey.scannerRangeMult * bonuses.scannerRangeMult * stormMult * dt;
     this.scannerPulse.mesh.scale.setScalar(this.scannerRadius);
     const frac = Math.max(0, 1 - this.scannerRadius / maxRange);
     this.scannerPulse.material.uniforms.uOpacity.value = frac * 0.65;
@@ -2241,6 +2485,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.bossPhaseShown = 1;
     this.sound.playWarpUnlock();
     this.hud.showBanner(`⚠ DİYAR MUHAFIZI: ${bossDef.name}`, 4200);
+    this.sound.speak(`Dikkat Kaptan. ${bossDef.name} tespit edildi.`);
     this.hud.syncBossHud({
       name: bossDef.name,
       hp: entity.hp,
@@ -3347,6 +3592,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.sound.dispose();
     this.hud?.dispose();
     this.particles.dispose();
+    this.clearEventMeteorsAndBeacons();
     this.clearDynamicEntities();
     if (this.scannerPulse) {
       this.remove(this.scannerPulse.mesh);

@@ -14,6 +14,7 @@ export interface GameSettings {
   invertPitch: boolean;
   fov: number; // 54..78
   showFps: boolean;
+  voiceEnabled: boolean;
   captainName: string;
   apiBaseUrl: string;
 }
@@ -74,6 +75,7 @@ export interface GalacticProfile {
   defeatedBossRealms: RealmId[];
   decodedAiSignalsTotal: number;
   unlockedAchievements: AchievementId[];
+  tutorialCompleted: boolean;
   hangar: HangarState;
 }
 
@@ -227,6 +229,7 @@ export function createDefaultSettings(): GameSettings {
     invertPitch: false,
     fov: 62,
     showFps: false,
+    voiceEnabled: false,
     captainName: 'KAPTAN',
     apiBaseUrl: '',
   };
@@ -253,6 +256,7 @@ export function sanitizeSettings(raw: unknown): GameSettings {
     invertPitch: typeof obj.invertPitch === 'boolean' ? obj.invertPitch : def.invertPitch,
     fov: Math.round(clampNum(obj.fov, 54, 78, def.fov)),
     showFps: typeof obj.showFps === 'boolean' ? obj.showFps : def.showFps,
+    voiceEnabled: typeof obj.voiceEnabled === 'boolean' ? obj.voiceEnabled : def.voiceEnabled,
     captainName: (capRaw || def.captainName).slice(0, 24),
     apiBaseUrl: sanitizeApiBase(obj.apiBaseUrl),
   };
@@ -269,6 +273,7 @@ export function createDefaultProfile(bestScore = 0): GalacticProfile {
     defeatedBossRealms: [],
     decodedAiSignalsTotal: 0,
     unlockedAchievements: [],
+    tutorialCompleted: false,
     hangar: createDefaultHangar(),
   };
 }
@@ -303,6 +308,7 @@ export function sanitizeProfile(raw: unknown, legacyBest = 0): GalacticProfile {
     defeatedBossRealms,
     decodedAiSignalsTotal: Math.round(clampNum(obj.decodedAiSignalsTotal, 0, 999_999, 0)),
     unlockedAchievements,
+    tutorialCompleted: obj.tutorialCompleted === true,
     hangar: sanitizeHangar(obj.hangar),
   };
 }
@@ -382,6 +388,7 @@ export function mergeRunIntoProfile(
     decodedAiSignalsTotal:
       profile.decodedAiSignalsTotal + Math.max(0, Math.round(options.newDecodedSignals ?? 0)),
     unlockedAchievements: [...profile.unlockedAchievements],
+    tutorialCompleted: profile.tutorialCompleted,
     hangar: profile.hangar,
   };
 

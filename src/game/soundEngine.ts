@@ -34,6 +34,7 @@ export class SoundEngine {
   private engineGain: GainNode | null = null;
 
   private muted = false;
+  private voiceEnabled = false;
   private masterVol = 0.85;
   private musicVol = 0.45;
   private sfxVol = 0.85;
@@ -42,8 +43,43 @@ export class SoundEngine {
     return this.muted;
   }
 
+  setVoiceEnabled(enabled: boolean): void {
+    this.voiceEnabled = enabled;
+    if (!enabled) this.cancelSpeech();
+  }
+
+  private cancelSpeech(): void {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // Ignore speech errors
+    }
+  }
+
+  speak(text: string): void {
+    if (!this.voiceEnabled || this.muted || !text.trim()) return;
+    try {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const utter = new SpeechSynthesisUtterance(text.slice(0, 220));
+      utter.lang = 'tr-TR';
+      utter.rate = 1.04;
+      utter.pitch = 0.96;
+      utter.volume = Math.max(0.1, Math.min(1, this.masterVol));
+      const trVoice = synth.getVoices().find((v) => v.lang.toLowerCase().startsWith('tr'));
+      if (trVoice) utter.voice = trVoice;
+      synth.speak(utter);
+    } catch {
+      // Ignore unsupported speech synthesis
+    }
+  }
+
   toggleMute(): boolean {
     this.muted = !this.muted;
+    if (this.muted) this.cancelSpeech();
     this.applyBusVolumes();
     return this.muted;
   }
@@ -550,6 +586,7 @@ export class SoundEngine {
   }
 
   dispose(): void {
+    this.cancelSpeech();
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;

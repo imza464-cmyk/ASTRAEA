@@ -71,6 +71,8 @@ export interface HudCallbacks {
   onOpenNetwork?: () => void;
   onSubmitLeaderboard?: () => void;
   onPostBeacon?: (message: string) => void;
+  onSkipTutorial?: () => void;
+  onDownloadMissionCard?: () => void;
 }
 
 export interface RadarBlip {
@@ -235,6 +237,8 @@ export class HudController {
   private networkLbPaneEl!: HTMLElement;
   private networkBcnPaneEl!: HTMLElement;
   private beaconInputEl!: HTMLInputElement;
+  private cosmicEventEl!: HTMLElement;
+  private tutorialCardEl!: HTMLElement;
   private gameoverModalEl!: HTMLElement;
   private gameoverCardEl!: HTMLElement;
   private gameoverKickerEl!: HTMLElement;
@@ -404,6 +408,20 @@ export class HudController {
           <div class="boss-hud-track">
             <div class="boss-hud-fill" data-boss-fill="true"></div>
           </div>
+        </div>
+
+        <div class="cosmic-event-pill hidden" data-cosmic-event="true" role="status" aria-live="polite"></div>
+
+        <div class="tutorial-card hidden" data-tutorial-card="true" aria-label="Pilot Eğitimi">
+          <div class="tutorial-head">
+            <span>◈ HIZLI PİLOT EĞİTİMİ</span>
+            <button type="button" class="tut-skip-btn" data-tutorial-skip="true">Atla</button>
+          </div>
+          <ul class="tutorial-list">
+            <li data-tut-step="moved">○ WASD / Joystick ile uçuşa geç</li>
+            <li data-tut-step="boosted">○ Shift ile Hiper-İtki ateşle</li>
+            <li data-tut-step="acted">○ Space / Tık ile Tarama veya Ateş</li>
+          </ul>
         </div>
 
         <div class="hud-top-right">
@@ -677,6 +695,10 @@ export class HudController {
               <span>Y-Eksenini Ters Çevir</span>
               <input type="checkbox" data-setting="invertPitch" />
             </label>
+            <label class="settings-row settings-check">
+              <span>ASTRAEA-IX Sesli Telsiz (TR)</span>
+              <input type="checkbox" data-setting="voiceEnabled" />
+            </label>
           </div>
 
           <div class="settings-section">
@@ -744,6 +766,7 @@ export class HudController {
           <div class="modal-stats" data-gameover-stats="true"></div>
           <div class="modal-actions">
             <button type="button" class="btn-primary" data-start="true" data-gameover-primary="true">TEKRAR OYNA</button>
+            <button type="button" class="btn-emerald-action" data-action="mission-card">GÖREV KARTI (.PNG)</button>
             <button type="button" class="btn-secondary" data-action="gameover-title">ANA MENÜ</button>
           </div>
         </div>
@@ -834,6 +857,8 @@ export class HudController {
     this.networkLbPaneEl = this.root.querySelector('[data-network-pane="lb"]')!;
     this.networkBcnPaneEl = this.root.querySelector('[data-network-pane="beacons"]')!;
     this.beaconInputEl = this.root.querySelector('[data-beacon-input]')!;
+    this.cosmicEventEl = this.root.querySelector('[data-cosmic-event]')!;
+    this.tutorialCardEl = this.root.querySelector('[data-tutorial-card]')!;
     this.hangarCreditsEl = this.root.querySelector('[data-hangar-credits]')!;
     this.hangarUpgradesEl = this.root.querySelector('[data-hangar-upgrades]')!;
     this.hangarSkinsEl = this.root.querySelector('[data-hangar-skins]')!;
@@ -950,6 +975,12 @@ export class HudController {
     this.root.querySelector<HTMLButtonElement>('[data-action="gameover-title"]')!.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       this.callbacks.onReturnToTitle();
+    });
+    this.root.querySelector('[data-tutorial-skip]')!.addEventListener('click', () => {
+      this.callbacks.onSkipTutorial?.();
+    });
+    this.root.querySelector('[data-action="mission-card"]')!.addEventListener('click', () => {
+      this.callbacks.onDownloadMissionCard?.();
     });
 
     this.resumeSaveBtnEl.addEventListener('click', (e) => {
@@ -1949,6 +1980,7 @@ export class HudController {
     setCheck('bloomEnabled', settings.bloomEnabled);
     setCheck('showFps', settings.showFps);
     setCheck('invertPitch', settings.invertPitch);
+    setCheck('voiceEnabled', settings.voiceEnabled);
     setRange('masterVolume', settings.masterVolume);
     setRange('musicVolume', settings.musicVolume);
     setRange('sfxVolume', settings.sfxVolume);
@@ -2066,6 +2098,35 @@ export class HudController {
     const pct = Math.max(0, Math.min(100, (boss.hp / Math.max(1, boss.maxHp)) * 100));
     this.bossFillEl.style.width = `${pct.toFixed(1)}%`;
     this.bossHpTextEl.textContent = `${Math.max(0, Math.ceil(boss.hp))}/${boss.maxHp}`;
+  }
+
+  syncCosmicEvent(
+    ev: { title: string; subtitle: string; remainingSec: number; accentCss: string } | null,
+  ): void {
+    if (!ev) {
+      this.cosmicEventEl.classList.add('hidden');
+      return;
+    }
+    this.cosmicEventEl.classList.remove('hidden');
+    this.cosmicEventEl.style.setProperty('--ev-accent', ev.accentCss);
+    this.cosmicEventEl.innerHTML = `<strong>◈ ${ev.title}</strong><span>${ev.subtitle}</span><em>${Math.ceil(ev.remainingSec)}s</em>`;
+  }
+
+  syncTutorial(steps: { moved: boolean; boosted: boolean; acted: boolean } | null): void {
+    if (!steps) {
+      this.tutorialCardEl.classList.add('hidden');
+      return;
+    }
+    this.tutorialCardEl.classList.remove('hidden');
+    const setLi = (key: string, done: boolean, label: string) => {
+      const li = this.tutorialCardEl.querySelector(`[data-tut-step="${key}"]`);
+      if (!li) return;
+      li.classList.toggle('done', done);
+      li.textContent = `${done ? '●' : '○'} ${label}`;
+    };
+    setLi('moved', steps.moved, 'WASD / Joystick ile uçuşa geç');
+    setLi('boosted', steps.boosted, 'Shift ile Hiper-İtki ateşle');
+    setLi('acted', steps.acted, 'Space / Tık ile Tarama veya Ateş');
   }
 
   renderHangar(hangar: HangarState): void {

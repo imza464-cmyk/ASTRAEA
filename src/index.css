@@ -2724,6 +2724,115 @@ body[data-photo='on'] .achievement-toast {
   color: #dce8f7;
 }
 
+/* ==========================================================================
+   FAZ 4: COSMIC EVENTS & INTERACTIVE ONBOARDING
+   ========================================================================== */
+.cosmic-event-pill {
+  position: fixed;
+  top: 158px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 16px;
+  background: rgba(8, 14, 28, 0.88);
+  border: 1px solid var(--ev-accent, #38e4ff);
+  border-left: 4px solid var(--ev-accent, #38e4ff);
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  letter-spacing: 0.08em;
+  color: #eef4fc;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  max-width: 92vw;
+  white-space: nowrap;
+}
+
+.cosmic-event-pill strong {
+  color: var(--ev-accent, #38e4ff);
+}
+
+.cosmic-event-pill span {
+  font-family: var(--font-body);
+  font-size: 0.74rem;
+  color: #c2d2e8;
+}
+
+.cosmic-event-pill em {
+  font-style: normal;
+  padding: 2px 7px;
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.tutorial-card {
+  position: fixed;
+  left: 18px;
+  bottom: 22px;
+  z-index: 28;
+  width: min(268px, 76vw);
+  padding: 12px 14px;
+  background: rgba(8, 13, 26, 0.88);
+  border: 1px solid rgba(56, 217, 245, 0.38);
+  border-left: 3px solid var(--cyan-accent);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  pointer-events: auto;
+}
+
+.tutorial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--cyan-accent);
+  margin-bottom: 8px;
+}
+
+.tut-skip-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid rgba(126, 208, 242, 0.3);
+  color: var(--muted-slate);
+  font-size: 0.66rem;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.tut-skip-btn:hover {
+  color: #fff;
+  border-color: var(--cyan-accent);
+}
+
+.tutorial-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+  font-size: 0.78rem;
+  color: #c6d7ee;
+}
+
+.tutorial-list li.done {
+  color: var(--emerald-warp);
+  text-decoration: line-through;
+  opacity: 0.78;
+}
+
+@media (max-width: 900px) {
+  .playing-hud.touch-active .tutorial-card {
+    display: none;
+  }
+  .cosmic-event-pill span {
+    display: none;
+  }
+}
+
+
 
 
 
