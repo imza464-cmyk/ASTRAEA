@@ -22,6 +22,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -390,6 +391,29 @@
               <a href="./play.html?mode=combat&amp;autostart=1" class="btn btn-primary">Savaş Modunda Oyna →</a>
             </article>
           </div>
+
+          <div class="feature-highlights reveal">
+            <div class="fh-card">
+              <span class="fh-kicker">◈ ASTRAEA HANGARI</span>
+              <h4>Kaplamalar &amp; Çift Plazma</h4>
+              <p>Görevlerden Kozmik Kredi kazan; 4 canlı gemi kaplaması ve 4 kalıcı yükseltme (Zırh, Çift Plazma, İtki, Tarayıcı) aç.</p>
+            </div>
+            <div class="fh-card">
+              <span class="fh-kicker">◈ DİNAMİK EVREN</span>
+              <h4>Kozmik Olaylar &amp; 3D Fenerler</h4>
+              <p>Güneş Patlaması, Altın Meteor Yağmuru ve İyon Fırtınası olaylarını yaşa; diyarlarda 3D kâşif fenerleri bırak.</p>
+            </div>
+            <div class="fh-card">
+              <span class="fh-kicker">◈ KODEKS &amp; AĞ</span>
+              <h4>Liderlik, 10 Başarım &amp; Görev Kartı</h4>
+              <p>Otomatik kayıt, 25 gezegenlik kalıcı kodeks, liderlik tablosu ve görev sonunda tek tık 1200×630 <code>.PNG</code> görev kartı.</p>
+            </div>
+            <div class="fh-card">
+              <span class="fh-kicker">◈ KOKPİT &amp; ATMOSFER</span>
+              <h4>Fotoğraf Modu &amp; Sesli Telsiz</h4>
+              <p><code>[V]</code> ile serbest yörünge fotoğraf modu, seçici Bloom, adaptif uzay müziği, Gemi Sistemleri menüsü ve Türkçe sesli telsiz.</p>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -426,8 +450,9 @@
                 <div class="key-item"><span class="keycaps"><kbd>Space</kbd><kbd>Sol Tık</kbd></span><span>Kozmik Tarama (Keşif) · Plazma Ateşi (Savaş)</span></div>
                 <div class="key-item"><span class="keycaps"><kbd>Q</kbd><kbd>Sağ Tık</kbd></span><span>180° Hızlı Dönüş</span></div>
                 <div class="key-item"><span class="keycaps"><kbd>G</kbd></span><span>ASTRAEA-IX Gemini Telsizini Aç / Kapat</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>V</kbd></span><span>Fotoğraf Modu (Serbest Kamera &amp; PNG)</span></div>
                 <div class="key-item"><span class="keycaps"><kbd>1</kbd><kbd>2</kbd></span><span>Kaptan Protokolü Seçimi</span></div>
-                <div class="key-item"><span class="keycaps"><kbd>P</kbd><kbd>Esc</kbd></span><span>Duraklat</span></div>
+                <div class="key-item"><span class="keycaps"><kbd>P</kbd><kbd>Esc</kbd></span><span>Duraklat / Açık Paneli veya Fotoğraf Modunu Kapat</span></div>
                 <div class="key-item"><span class="keycaps"><kbd>M</kbd><kbd>R</kbd></span><span>Sesi Kapat / Yeniden Başlat</span></div>
               </div>
             </div>
@@ -514,14 +539,14 @@ GEMINI_API_KEY=your_gemini_api_key_here</code></pre>
 
             <div class="code-card">
               <div class="code-head">
-                <span>3 · Geliştirme Sunucusu ve Testler</span>
-                <button type="button" class="copy-btn" data-copy="npm run dev">
+                <span>3 · Çalıştır, Test Et veya Docker ile Yayınla</span>
+                <button type="button" class="copy-btn" data-copy="docker compose up -d --build">
                   Kopyala
                 </button>
               </div>
-              <pre><code>npm run dev          # http://localhost:3000
-npm run lint         # tsc --noEmit
-npm test             # 23/23 birim testi</code></pre>
+              <pre><code>npm run dev                  # http://localhost:3000
+npm run lint &amp;&amp; npm test     # 39/39 birim testi
+docker compose up -d --build # Kendi sunucunda canlı</code></pre>
             </div>
           </div>
 
@@ -529,10 +554,11 @@ npm test             # 23/23 birim testi</code></pre>
             <span>TypeScript</span>
             <span>Three.js</span>
             <span>Vite 8</span>
-            <span>WebXR (xrblocks)</span>
+            <span>WebXR &amp; Gamepad</span>
             <span>Google GenAI</span>
             <span>Express 5</span>
             <span>GLSL Shaders</span>
+            <span>PWA &amp; Docker</span>
             <span>Node Test Runner</span>
           </div>
         </div>

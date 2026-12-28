@@ -1651,6 +1651,7 @@ kbd {
   .odyssey-timeline,
   .protocol-grid,
   .modes-grid,
+  .feature-highlights,
   .ai-capabilities,
   .cockpit-diagram,
   .setup-grid,
@@ -1666,6 +1667,62 @@ kbd {
   .webxr-card {
     flex-direction: column;
     text-align: center;
+  }
+}
+
+.feature-highlights {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  margin-top: 24px;
+}
+
+.fh-card {
+  padding: 18px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--cyan);
+  clip-path: var(--clip-sm);
+}
+
+.fh-kicker {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--cyan);
+  margin-bottom: 6px;
+}
+
+.fh-card h4 {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  color: #fff;
+}
+
+.fh-card p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.fh-card code {
+  color: #ffd584;
+  font-size: 0.78rem;
+}
+
+@media (max-width: 1024px) {
+  .feature-highlights {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .feature-highlights {
+    grid-template-columns: 1fr;
   }
 }
 
