@@ -1585,7 +1585,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       dt,
     );
     this.shipRig.engineLight.color.setHex(boostActive ? 0xffb84d : 0x38d9f5);
-    this.shipRig.engineLight.intensity = boostActive ? 10.5 : 6.2 + speedRatio * 2.0;
+    this.shipRig.engineLight.intensity = boostActive ? 3.6 : 1.8 + speedRatio * 0.75;
 
     if (boostActive || (speedRatio > 0.25 && Math.random() < 0.45)) {
       _v2.set(0, 0, 2.2).applyQuaternion(this.shipRig.group.quaternion).add(this.shipPos);

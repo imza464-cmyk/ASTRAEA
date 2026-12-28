@@ -1215,7 +1215,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
   const cyanGlowMat = new THREE.MeshStandardMaterial({
     color: 0x62f5ff,
     emissive: 0x22d8ff,
-    emissiveIntensity: 2.2,
+    emissiveIntensity: 1.15,
     roughness: 0.15,
     metalness: 0.2,
   });
@@ -1269,9 +1269,9 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
         vec3 baseCyan = mix(vec3(0.16, 0.55, 1.0), vec3(0.45, 0.96, 1.0), along);
         vec3 boostGold = mix(vec3(1.0, 0.55, 0.16), vec3(1.0, 0.92, 0.58), along);
         vec3 col = mix(baseCyan, boostGold, uBoost);
-        col = mix(col, vec3(1.0, 1.0, 1.0), smoothstep(0.68, 0.98, along));
-        float alpha = clamp(coreFade * edge * mach * (0.85 + uBoost * 0.25), 0.0, 1.0);
-        gl_FragColor = vec4(col * (1.15 + uBoost * 0.35), alpha);
+        col = mix(col, vec3(0.84, 0.95, 1.0), smoothstep(0.78, 1.0, along) * 0.42);
+        float alpha = clamp(coreFade * edge * mach * (0.48 + uBoost * 0.16), 0.0, 0.68);
+        gl_FragColor = vec4(col * (0.68 + uBoost * 0.18), alpha);
       }
     `,
   });
@@ -1505,7 +1505,9 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
 
   const thrusterCones: THREE.Mesh[] = [];
   const coreDiscMat = new THREE.MeshBasicMaterial({
-    color: 0xd8fcff,
+    color: 0x52c8e8,
+    transparent: true,
+    opacity: 0.72,
     side: THREE.DoubleSide,
   });
   const mainCoreGeo = new THREE.CircleGeometry(0.28, 18);
@@ -1554,7 +1556,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
   }
 
   // Dynamic rear ion-engine PointLight that washes wings & tail fins in electric cyan/gold!
-  const engineLight = new THREE.PointLight(0x38d9f5, 6.5, 16, 1.8);
+  const engineLight = new THREE.PointLight(0x38d9f5, 2.1, 11, 2.0);
   engineLight.position.set(0, 0.15, 3.2);
   group.add(engineLight);
 

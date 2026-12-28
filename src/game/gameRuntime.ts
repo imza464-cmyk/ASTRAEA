@@ -76,8 +76,8 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth, window.innerHeight),
         strength,
-        0.4,
-        0.78,
+        0.32,
+        0.92,
       );
       const outputPass = new OutputPass();
       composer.addPass(renderPass);
@@ -121,7 +121,7 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     const shouldBloom = !options.isSoftwareGl && config.bloomEnabled && config.quality !== 'low';
     useBloom = shouldBloom;
     if (shouldBloom) {
-      const strength = config.quality === 'medium' ? 0.3 : 0.42;
+      const strength = config.quality === 'medium' ? 0.18 : 0.26;
       ensureComposer(strength);
     }
   };
