@@ -2824,3 +2824,138 @@ export function createCombatLootMesh(kind: 'repair' | 'overdrive' | 'missile'): 
   group.add(halo);
   return group;
 }
+
+export interface VolumetricNebulaCloud {
+  sprite: THREE.Sprite;
+  baseOpacity: number;
+  rotSpeed: number;
+  baseRadius: number;
+}
+
+export interface VolumetricNebulaFieldRig {
+  group: THREE.Group;
+  clouds: VolumetricNebulaCloud[];
+  textures: THREE.Texture[];
+  materials: THREE.SpriteMaterial[];
+}
+
+function createNebulaCloudTexture(hexA: string, hexB: string, seedOffset: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    let s = (4109 + seedOffset * 977) >>> 0;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    ctx.clearRect(0, 0, size, size);
+    // Layered soft volumetric puffs
+    for (let i = 0; i < 14; i++) {
+      const cx = size * (0.28 + rand() * 0.44);
+      const cy = size * (0.28 + rand() * 0.44);
+      const r = size * (0.16 + rand() * 0.28);
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      const col = i % 2 === 0 ? hexA : hexB;
+      grad.addColorStop(0.0, col);
+      grad.addColorStop(0.55, col.replace(/[\d.]+\)$/, '0.16)'));
+      grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Creates a fly-through 3D multi-layered volumetric parallax nebula field
+ * calibrated to each Milky Way realm so space has tangible depth as the ship flies.
+ */
+export function createVolumetricNebulaField(
+  realm: RealmId,
+  count = 40,
+): VolumetricNebulaFieldRig {
+  const palettes: Record<RealmId, [string, string, string]> = {
+    helios: ['rgba(255, 168, 76, 0.34)', 'rgba(64, 198, 255, 0.30)', 'rgba(130, 110, 255, 0.24)'],
+    crystal: ['rgba(44, 230, 168, 0.34)', 'rgba(56, 210, 255, 0.30)', 'rgba(110, 255, 210, 0.24)'],
+    forge: ['rgba(255, 108, 62, 0.36)', 'rgba(255, 194, 72, 0.30)', 'rgba(190, 62, 128, 0.26)'],
+    citadel: ['rgba(210, 104, 255, 0.36)', 'rgba(92, 152, 255, 0.30)', 'rgba(255, 178, 110, 0.24)'],
+  };
+  const pal = palettes[realm];
+  const textures = [
+    createNebulaCloudTexture(pal[0], pal[1], 1),
+    createNebulaCloudTexture(pal[1], pal[2], 2),
+    createNebulaCloudTexture(pal[2], pal[0], 3),
+  ];
+
+  const group = new THREE.Group();
+  group.name = `VolumetricNebulaField_${realm}`;
+  const clouds: VolumetricNebulaCloud[] = [];
+  const materials: THREE.SpriteMaterial[] = [];
+
+  let seed = realm.charCodeAt(0) * 1337 + 5521;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let i = 0; i < count; i++) {
+    const tex = textures[i % textures.length];
+    const baseOpacity = 0.14 + rand() * 0.18;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      opacity: baseOpacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    const angle = rand() * Math.PI * 2;
+    const dist = 360 + rand() * 2150;
+    const y = (rand() - 0.5) * 680;
+    const scale = 280 + rand() * 520;
+    sprite.position.set(Math.cos(angle) * dist, y, Math.sin(angle) * dist);
+    sprite.scale.set(scale * (1.0 + rand() * 0.45), scale, 1);
+    mat.rotation = rand() * Math.PI * 2;
+    group.add(sprite);
+    materials.push(mat);
+    clouds.push({
+      sprite,
+      baseOpacity,
+      rotSpeed: (rand() - 0.5) * 0.035,
+      baseRadius: scale * 0.5,
+    });
+  }
+
+  return { group, clouds, textures, materials };
+}
+
+/**
+ * Updates nebula cloud slow rotation and smooth proximity fade so flying
+ * straight through a 3D gas cloud feels volumetric without harsh pop-in.
+ */
+export function updateVolumetricNebulaField(
+  rig: VolumetricNebulaFieldRig | null,
+  shipPos: THREE.Vector3,
+  dt: number,
+): void {
+  if (!rig) return;
+  for (const c of rig.clouds) {
+    c.sprite.material.rotation += dt * c.rotSpeed;
+    const d = shipPos.distanceTo(c.sprite.position);
+    const nearFade = THREE.MathUtils.smoothstep(d, c.baseRadius * 0.25, c.baseRadius * 1.15);
+    c.sprite.material.opacity = c.baseOpacity * (0.22 + 0.78 * nearFade);
+  }
+}
+
+export function disposeVolumetricNebulaField(rig: VolumetricNebulaFieldRig): void {
+  for (const m of rig.materials) m.dispose();
+  for (const t of rig.textures) t.dispose();
+}

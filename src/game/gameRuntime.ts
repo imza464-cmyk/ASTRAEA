@@ -42,6 +42,7 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
   const renderer = new THREE.WebGLRenderer({
     antialias: options.antialias,
     powerPreference: 'high-performance',
+    logarithmicDepthBuffer: !options.isSoftwareGl,
   });
   renderer.xr.enabled = true;
   renderer.setPixelRatio(options.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
@@ -71,7 +72,7 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     62,
     window.innerWidth / Math.max(1, window.innerHeight),
     0.2,
-    11000,
+    24000,
   );
 
   // Lazy selective-bloom EffectComposer (only allocated on hardware WebGL when bloom is enabled)

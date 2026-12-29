@@ -34,6 +34,7 @@ import {
   type StarMapNode,
   type StarMapSnapshot,
 } from './starMapView';
+import { formatAstronomicalDistance } from './floatingOrigin';
 
 import {
   getOdysseyBranchDef,
@@ -2301,10 +2302,7 @@ export class HudController {
     this.navMarkerEl.style.transform = `translate3d(${marker.x.toFixed(1)}px, ${marker.y.toFixed(1)}px, 0)`;
     this.navMarkerArrowEl.style.transform = `rotate(${marker.angleDeg.toFixed(1)}deg)`;
     this.navMarkerLabelEl.textContent = marker.label;
-    this.navMarkerDistEl.textContent =
-      marker.distMeters >= 1000
-        ? `${(marker.distMeters / 1000).toFixed(2)} km`
-        : `${Math.round(marker.distMeters)} m`;
+    this.navMarkerDistEl.textContent = formatAstronomicalDistance(marker.distMeters);
   }
 
   closeActiveOverlay(): boolean {

@@ -73,7 +73,10 @@ import {
   createStarfieldPoints,
   createWarpGateMonument,
   createWarpSpeedLines,
+  createVolumetricNebulaField,
+  disposeVolumetricNebulaField,
   updatePortalSignSprite,
+  updateVolumetricNebulaField,
   type AsteroidCollider,
   type AstralWispRig,
   type CosmicWonderRig,
@@ -82,6 +85,7 @@ import {
   type PortalSignRig,
   type RelicMeshRig,
   type ScannerPulseRig,
+  type VolumetricNebulaFieldRig,
   type WarpGateRig,
   type WarpSpeedLinesRig,
 } from './proceduralAssets';
@@ -412,6 +416,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
   // Exploration Mode Cosmic Scanner Pulse state
   private scannerPulse!: ScannerPulseRig;
   private warpSpeedLines!: WarpSpeedLinesRig;
+  private volumetricNebula: VolumetricNebulaFieldRig | null = null;
   private combatAbilities: CombatAbilitiesState = createCombatAbilitiesState();
   private lockedEnemyId: number | null = null;
   private lockedMapNodeId: string | null = null;
@@ -1324,6 +1329,11 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.crystalMesh = null;
     }
 
+    if (this.volumetricNebula) {
+      this.remove(this.volumetricNebula.group);
+      disposeVolumetricNebulaField(this.volumetricNebula);
+      this.volumetricNebula = null;
+    }
     this.clearAiWaypointAndBeacon();
     for (const sw of this.shockwaves) {
       this.remove(sw.mesh);
@@ -1432,6 +1442,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
       },
     );
     this.solarKeyLight.position.copy(activeSolar.sunDirection).multiplyScalar(110);
+
+    // Build fly-through 3D volumetric parallax nebula cloud field for this realm
+    this.volumetricNebula = createVolumetricNebulaField(realmId, this.isSoftwareGl ? 18 : 42);
+    this.add(this.volumetricNebula.group);
 
     // 2. Build all active Realm Warp Portals (+ Grand Ascent Core in Citadel)
     const avoidPositions: THREE.Vector3[] = [];
@@ -1768,6 +1782,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.updateShockwaves(dt);
     this.updateWarpLinesVisual(dt, boostActive);
     this.updateProjectedNavMarker();
+    updateVolumetricNebulaField(this.volumetricNebula, this.shipPos, dt);
 
     this.checkRealmPortals(dt);
 
