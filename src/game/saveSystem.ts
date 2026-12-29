@@ -1,6 +1,7 @@
 import type { GameRunState, RealmId } from './spaceRules';
 import type { OdysseyState } from './odysseyStory';
 import { createDefaultHangar, sanitizeHangar, type HangarState } from './hangarSystem.ts';
+import { getTelegramCaptainName } from './telegramBridge.ts';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
@@ -456,13 +457,22 @@ function getStorage(): Storage | null {
 
 export function loadSettings(): GameSettings {
   const storage = getStorage();
-  if (!storage) return createDefaultSettings();
+  const applyTelegramCaptainFallback = (settings: GameSettings): GameSettings => {
+    if (settings.captainName === 'KAPTAN') {
+      const tgCaptain = getTelegramCaptainName();
+      if (tgCaptain) {
+        return { ...settings, captainName: tgCaptain };
+      }
+    }
+    return settings;
+  };
+  if (!storage) return applyTelegramCaptainFallback(createDefaultSettings());
   try {
     const raw = storage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return createDefaultSettings();
-    return sanitizeSettings(JSON.parse(raw));
+    if (!raw) return applyTelegramCaptainFallback(createDefaultSettings());
+    return applyTelegramCaptainFallback(sanitizeSettings(JSON.parse(raw)));
   } catch {
-    return createDefaultSettings();
+    return applyTelegramCaptainFallback(createDefaultSettings());
   }
 }
 

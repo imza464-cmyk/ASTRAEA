@@ -5,6 +5,11 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { createSpaceEnvironmentMap } from './proceduralAssets';
 import type { GraphicsQuality } from './saveSystem';
+import {
+  isTelegramFullscreen,
+  isTelegramMiniApp,
+  toggleTelegramFullscreen,
+} from './telegramBridge';
 
 export interface GameRuntimeOptions {
   antialias: boolean;
@@ -210,10 +215,16 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
   };
 
   const isFullscreen = (): boolean => {
+    if (isTelegramMiniApp()) {
+      return isTelegramFullscreen();
+    }
     return Boolean(document.fullscreenElement);
   };
 
   const toggleFullscreen = async (): Promise<boolean> => {
+    if (isTelegramMiniApp()) {
+      return toggleTelegramFullscreen();
+    }
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();

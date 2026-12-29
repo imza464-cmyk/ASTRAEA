@@ -1,5 +1,6 @@
 import { createGameRuntime } from './game/gameRuntime';
 import { SpaceAdventureScript } from './game/SpaceAdventureScript';
+import { initTelegramMiniApp, resolveTelegramStartMode } from './game/telegramBridge';
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -55,11 +56,12 @@ function registerServiceWorker(): void {
 }
 
 function bootstrap(): void {
+  const disposeTelegram = initTelegramMiniApp();
   registerServiceWorker();
   const isSoftwareGl = detectSoftwareWebGL();
   const params = new URLSearchParams(window.location.search);
   const autostart = params.get('autostart') === '1';
-  const initialMode = params.get('mode') === 'combat' ? 'combat' : 'explore';
+  const initialMode = resolveTelegramStartMode(window.location.search);
 
   let adventure: SpaceAdventureScript | null = null;
 
@@ -84,6 +86,7 @@ function bootstrap(): void {
     runtime.start();
 
     window.addEventListener('beforeunload', () => {
+      disposeTelegram();
       adventure?.dispose();
       runtime.dispose();
     });

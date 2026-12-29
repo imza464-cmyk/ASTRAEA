@@ -3169,6 +3169,31 @@ body[data-photo='on'] .achievement-toast {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
 }
 
+/* ── Telegram Mini App Safe-Area & Fullscreen Polish ── */
+html.tg-mini-app .site-return-link {
+  display: none;
+}
+
+html.tg-mini-app .title-screen {
+  padding-top: calc(clamp(28px, 4.5vw, 60px) + var(--tg-top-inset, 0px));
+  padding-bottom: calc(clamp(28px, 4.5vw, 60px) + var(--tg-bottom-inset, 0px));
+}
+
+html.tg-mini-app .hud-top-left,
+html.tg-mini-app .hud-top-center,
+html.tg-mini-app .hud-top-right {
+  top: calc(18px + var(--tg-top-inset, 0px));
+}
+
+html.tg-mini-app .hud-banner {
+  top: calc(96px + var(--tg-top-inset, 0px));
+}
+
+html.tg-mini-app .discovery-toast {
+  bottom: calc(28px + var(--tg-bottom-inset, 0px));
+}
+
+
 
 
 
