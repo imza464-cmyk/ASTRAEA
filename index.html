@@ -320,11 +320,11 @@
               </div>
 
               <div class="info-callout">
-                <strong>Çevrimdışı &amp; Canlı API Mimarisi:</strong>
-                GitHub Pages sürümü tüm 3D oynanışı ve yerleşik Türkçe hikâye anlatımını API anahtarı olmadan
-                sorunsuz çalıştırır. Yerelde <code>GEMINI_API_KEY</code> ile çalıştırıldığında
-                <code>gemini-4-hydrogen</code> (ve otomatik <code>gemini-2.5-flash</code> yedeği) üzerinden
-                canlı ASTRAEA-IX telsizi açılır.
+                <strong>Çevrimdışı &amp; İsteğe Bağlı Canlı API Mimarisi:</strong>
+                GitHub Pages sürümü tüm 3D oynanışı, 3B kokpiti, 3B yıldız haritasını, hangarı ve yerel kayıt/skorları
+                <strong>hiçbir API veya sunucu olmadan</strong> tarayıcıda %100 çalıştırır. Oyun içi
+                <strong>Ayarlar → API Sunucu Adresi</strong> kutusu tamamen isteğe bağlıdır; kendi sunucunu bağladığında
+                canlı Gemini telsizi, küresel skor tablosu ve 3B topluluk fenerleri açılır.
               </div>
             </div>
 
@@ -508,10 +508,14 @@
         <div class="container">
           <div class="section-head reveal">
             <span class="section-kicker">◈ AÇIK KAYNAK &amp; GELİŞTİRİCİLER</span>
-            <h2 class="section-title">Yerel Kurulum (Canlı Gemini Telsizi ile)</h2>
+            <h2 class="section-title">Yerel Kurulum &amp; İsteğe Bağlı Canlı API Sunucusu</h2>
             <p class="section-desc">
-              Node.js 22+ ve kendi Gemini API anahtarınla tüm arka uç güvenlik korumalarını ve
-              canlı ASTRAEA-IX gemi bilincini kendi bilgisayarında çalıştırabilirsin.
+              Oyun tarayıcıda sunucusuz tam çalışır. Kendi sunucunu (Node.js 22+ veya Docker) ayağa kaldırıp
+              oyundaki <strong>Ayarlar → API Sunucu Adresi</strong> alanına girdiğinde 4 çevrimiçi özellik aktif olur:
+              <strong>Gemini Telsiz</strong> (<code>/api/odyssey/comms</code> &amp; <code>/narrate</code>),
+              <strong>Küresel Skor Tablosu</strong> (<code>/leaderboard</code>),
+              <strong>3B Topluluk Fenerleri</strong> (<code>/beacons</code>) ve
+              <strong>Sunucu Durumu</strong> (<code>/status</code>).
             </p>
           </div>
 
@@ -530,14 +534,15 @@ npm install</code></pre>
 
             <div class="code-card">
               <div class="code-head">
-                <span>2 · Gemini API Anahtarını Tanımla (.env)</span>
-                <button type="button" class="copy-btn" data-copy="GEMINI_API_KEY=your_gemini_api_key_here">
+                <span>2 · Gemini Anahtarı &amp; CORS Ayarla (.env)</span>
+                <button type="button" class="copy-btn" data-copy="GEMINI_API_KEY=your_gemini_api_key_here&#10;ALLOWED_ORIGINS=https://imza464-cmyk.github.io">
                   Kopyala
                 </button>
               </div>
               <pre><code>cp .env.example .env
-# .env içine kendi anahtarını ekle:
-GEMINI_API_KEY=your_gemini_api_key_here</code></pre>
+GEMINI_API_KEY=your_gemini_api_key_here
+# GitHub Pages'ten kendi sunucuna bağlanmak için:
+ALLOWED_ORIGINS=https://imza464-cmyk.github.io</code></pre>
             </div>
 
             <div class="code-card">
@@ -548,9 +553,17 @@ GEMINI_API_KEY=your_gemini_api_key_here</code></pre>
                 </button>
               </div>
               <pre><code>npm run dev                  # http://localhost:3000
-npm run lint &amp;&amp; npm test     # 46/46 birim testi
+npm run lint &amp;&amp; npm test     # 52/52 birim testi
 docker compose up -d --build # Kendi sunucunda canlı</code></pre>
             </div>
+          </div>
+
+          <div class="info-callout reveal" style="margin-top: 22px;">
+            <strong>Oyundaki “API Sunucu Adresi” Kutusu Nasıl Kullanılır?</strong>
+            Boş bırakırsan oyun tamamen tarayıcıda (yerel <code>localStorage</code> + yerleşik Türkçe anlatım) çalışır.
+            Kendi VPS veya Docker sunucunu kurduğunda adresini (örn. <code>https://api.senindomainin.com</code>)
+            oyun içi <strong>Ayarlar → API Sunucu Adresi</strong> kutusuna yapıştırman yeterlidir; API anahtarın
+            sadece senin sunucunda güvende kalır.
           </div>
 
           <div class="tech-stack reveal">
