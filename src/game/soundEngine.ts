@@ -5,6 +5,7 @@ const REALM_CHORDS: Record<RealmId, readonly [number, number, number]> = {
   crystal: [82.41, 123.47, 185.0], // E2 - B2 - F#3 (crystalline shimmer)
   forge: [69.3, 103.83, 146.83], // C#2 - G#2 - D3 (tense dark fifth)
   citadel: [55.0, 110.0, 164.81], // A1 - A2 - E3 (grand cosmic core)
+  andromeda: [61.74, 92.5, 146.83], // B1 - F#2 - D3 (mysterious alien minor-9th)
 };
 
 /**

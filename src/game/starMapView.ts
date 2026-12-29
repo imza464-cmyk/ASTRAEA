@@ -47,6 +47,7 @@ const GALAXY_REALMS: readonly {
   { id: 'crystal', name: 'ZÜMRÜT BULUTSU', arm: 'Perseus Kolu', x: -0.22, z: -0.58, color: '#2ce6a8' },
   { id: 'forge', name: 'YILDIZ DEMİRHANESİ', arm: 'Yay Kolu', x: 0.44, z: 0.24, color: '#ff6b3d' },
   { id: 'citadel', name: 'ASTRAL HİSAR', arm: 'Galaktik Merkez', x: 0.0, z: 0.0, color: '#d96bff' },
+  { id: 'andromeda', name: 'ANDROMEDA YARIĞI', arm: 'Bilinmeyen Galaksi · Solucan Deliği', x: 0.84, z: -0.68, color: '#00f5d4' },
 ];
 
 export class StarMapController {

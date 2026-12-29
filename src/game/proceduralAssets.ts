@@ -1984,6 +1984,7 @@ export function createWarpGateMonument(
   hullBump: THREE.CanvasTexture,
   portalColorHex = 0x2ce6a8,
   scale = 1.25,
+  isWormhole = false,
 ): WarpGateRig {
   const group = new THREE.Group();
   group.name = 'WarpGateMonument';
@@ -2086,6 +2087,40 @@ export function createWarpGateMonument(
   barrierMesh.position.z = 0.2;
   barrierMesh.visible = false;
   group.add(barrierMesh);
+
+  // Long Einstein-Rosen Hyper-Tunnel behind Wormhole gates
+  if (isWormhole) {
+    const tunnelLen = 88;
+    const throatGeo = new THREE.CylinderGeometry(11.2, 4.2, tunnelLen, 28, 1, true);
+    throatGeo.rotateX(Math.PI * 0.5);
+    throatGeo.translate(0, 0, -tunnelLen * 0.5 - 1.2);
+    const throatMat = new THREE.MeshBasicMaterial({
+      color: portalColorHex,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    group.add(new THREE.Mesh(throatGeo, throatMat));
+
+    for (let i = 1; i <= 7; i++) {
+      const frac = i / 7;
+      const ringR = 10.6 - frac * 5.8;
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(ringR, 0.24, 8, 32),
+        new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? 0xff4df0 : portalColorHex,
+          transparent: true,
+          opacity: 0.62 - frac * 0.32,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      ring.position.z = -i * 12.2;
+      group.add(ring);
+    }
+  }
 
   group.scale.setScalar(scale);
 
@@ -2909,6 +2944,7 @@ export function createVolumetricNebulaField(
     crystal: ['rgba(44, 230, 168, 0.34)', 'rgba(56, 210, 255, 0.30)', 'rgba(110, 255, 210, 0.24)'],
     forge: ['rgba(255, 108, 62, 0.36)', 'rgba(255, 194, 72, 0.30)', 'rgba(190, 62, 128, 0.26)'],
     citadel: ['rgba(210, 104, 255, 0.36)', 'rgba(92, 152, 255, 0.30)', 'rgba(255, 178, 110, 0.24)'],
+    andromeda: ['rgba(0, 245, 212, 0.34)', 'rgba(220, 62, 255, 0.30)', 'rgba(65, 130, 255, 0.26)'],
   };
   const pal = palettes[realm];
   const textures = [
@@ -2930,7 +2966,7 @@ export function createVolumetricNebulaField(
 
   for (let i = 0; i < count; i++) {
     const tex = textures[i % textures.length];
-    const baseOpacity = 0.14 + rand() * 0.18;
+    const baseOpacity = 0.08 + rand() * 0.11;
     const mat = new THREE.SpriteMaterial({
       map: tex,
       transparent: true,

@@ -50,6 +50,8 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     logarithmicDepthBuffer: !options.isSoftwareGl,
   });
   renderer.xr.enabled = true;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.96;
   renderer.setPixelRatio(options.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
 
@@ -68,7 +70,7 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     try {
       envMapTex = createSpaceEnvironmentMap(renderer);
       scene.environment = envMapTex;
-      scene.environmentIntensity = 1.15;
+      scene.environmentIntensity = 0.78;
     } catch {
       envMapTex = null;
     }
@@ -94,8 +96,8 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth, window.innerHeight),
         strength,
-        0.32,
-        0.92,
+        0.24,
+        0.98,
       );
       const outputPass = new OutputPass();
       composer.addPass(renderPass);
@@ -139,7 +141,7 @@ export function createGameRuntime(options: GameRuntimeOptions): GameRuntime {
     const shouldBloom = !options.isSoftwareGl && config.bloomEnabled && config.quality !== 'low';
     useBloom = shouldBloom;
     if (shouldBloom) {
-      const strength = config.quality === 'medium' ? 0.18 : 0.26;
+      const strength = config.quality === 'medium' ? 0.13 : 0.19;
       ensureComposer(strength);
     }
   };

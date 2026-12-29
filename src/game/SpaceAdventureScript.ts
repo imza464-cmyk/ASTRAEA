@@ -47,6 +47,7 @@ import {
 import {
   createRealmSolarSystem,
   disposeRealmSolarSystem,
+  getPlanetEnvironmentTelemetry,
   updateRealmSolarSystem,
   type PlanetBodyInfo,
   type RealmSolarSystem,
@@ -197,6 +198,7 @@ const REALM_ASTEROID_TINTS: Record<RealmId, readonly number[]> = {
   crystal: [0x3d6e6c, 0x4b7d85, 0x325763, 0x5f8f88, 0x2e4a59],
   forge: [0x593430, 0x6e3b2e, 0x3d2428, 0x7d4632, 0x452725],
   citadel: [0x554370, 0x695380, 0x78654a, 0x463963, 0x826c48],
+  andromeda: [0x2c4b5c, 0x4f3568, 0x213b4d, 0x623b7a, 0x34525a],
 };
 
 const REALM_RELIC_COORDS: Record<RealmId, readonly [number, number, number][]> = {
@@ -219,6 +221,11 @@ const REALM_RELIC_COORDS: Record<RealmId, readonly [number, number, number][]> =
     [-128, 16, -172],
     [220, 26, -355],
     [0, -28, -525],
+  ],
+  andromeda: [
+    [145, 22, -190],
+    [-240, -18, -390],
+    [210, 38, -560],
   ],
 };
 
@@ -1372,9 +1379,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
     colorHex: number,
     position: THREE.Vector3,
     scale: number,
+    isWormhole = false,
   ): RealmPortalEntity {
     const colorCss = hexToCss(colorHex);
-    const rig = createWarpGateMonument(this.hullBumpTex, colorHex, scale);
+    const rig = createWarpGateMonument(this.hullBumpTex, colorHex, scale, isWormhole);
     rig.group.position.copy(position);
     rig.group.lookAt(0, position.y, 0);
     this.add(rig.group);
@@ -1388,7 +1396,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
       ? isOpen
         ? 'AÇIK · ZAFER GEÇİDİ'
         : `MÜHÜRLÜ · ${this.state.totalRelicsCollected}/${TOTAL_RELICS_GOAL} KALINTI`
-      : 'GİRİŞ AÇIK · DİYAR GEÇİDİ';
+      : isWormhole
+        ? 'HİPER SOLUCAN DELİĞİ · BİLİNMEYEN GALAKSİ'
+        : 'GİRİŞ AÇIK · DİYAR GEÇİDİ';
     const sign = createPortalSignSprite(label, statusStr, isOpen ? colorCss : '#f5a623');
     sign.sprite.position.set(position.x, position.y + 23 * (scale / 1.25), position.z);
     this.add(sign.sprite);
@@ -1468,7 +1478,14 @@ export class SpaceAdventureScript extends THREE.Object3D {
       const pos = new THREE.Vector3(dest.position.x, dest.position.y, dest.position.z);
       avoidPositions.push(pos);
       this.realmPortals.push(
-        this.createPortalEntity(dest.targetRealm, dest.label, dest.colorHex, pos, 1.3),
+        this.createPortalEntity(
+          dest.targetRealm,
+          dest.label,
+          dest.colorHex,
+          pos,
+          dest.isWormhole ? 1.55 : 1.3,
+          Boolean(dest.isWormhole),
+        ),
       );
     }
     if (cfg.hasAscentGate) {
@@ -2676,11 +2693,12 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.state.mode,
     );
     const totalOrbits = orbitRes.state.visitedPlanetTotal;
+    const envTelemetry = getPlanetEnvironmentTelemetry(planet.kind);
     this.hud.showBanner(
       viaScanner
-        ? `${planet.name} YÖRÜNGESİ TARANDI (${totalOrbits} YÖRÜNGE)`
-        : `${planet.name} YÖRÜNGESİNE GİRİLDİ (${totalOrbits} YÖRÜNGE)`,
-      3400,
+        ? `${planet.name} TARANDI (${totalOrbits}) · ${envTelemetry}`
+        : `${planet.name} YÖRÜNGESİ · ${envTelemetry}`,
+      4200,
     );
     if (orbitRes.firstTimeForPlanet) {
       this.applyOdysseyTransition(orbitRes);
@@ -3437,7 +3455,16 @@ export class SpaceAdventureScript extends THREE.Object3D {
       }
 
       const destCfg = getRealmConfig(portal.targetRealm);
-      if (warp.firstDiscovery) {
+      if (portal.targetRealm === 'andromeda') {
+        this.spawnShockwave(this.shipPos, 0x00f5d4, 52, 0.85);
+        this.hud.showBanner(
+          `◈ SOLUCAN DELİĞİ AŞILDI · BİLİNMEYEN GALAKSİ: ${destCfg.name} (GARGANTUA TEKİLLİĞİ)`,
+          4800,
+        );
+        this.sound.speak(
+          'Uyarı Kaptan. Samanyolu dışına çıktık. Bilinmeyen Andromeda Yarığı ve dev kara delik tespit edildi.',
+        );
+      } else if (warp.firstDiscovery) {
         this.hud.showBanner(
           `YENİ DİYAR KEŞFEDİLDİ: ${destCfg.name} (+${warp.bonusPoints} · +1 KALKAN)`,
           3400,

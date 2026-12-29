@@ -4,6 +4,23 @@ import type { RealmId } from './spaceRules';
 
 export type PlanetKind = 'gasGiant' | 'terran' | 'ice' | 'magma' | 'desert' | 'amethyst';
 
+export function getPlanetEnvironmentTelemetry(kind: PlanetKind): string {
+  switch (kind) {
+    case 'terran':
+      return '🌿 YAŞANABİLİR BİYOSFER · 21 °C · O₂ %21 · KUTUP AURORASI';
+    case 'magma':
+      return '🔥 AŞIRI KOŞUL: 1.480 K LAV FIRTINASI · YÜKSEK RADYASYON';
+    case 'ice':
+      return '❄ AŞIRI KOŞUL: -215 °C KRİYO FIRTINA · DERİN BUZUL';
+    case 'desert':
+      return '🏜 SERT KOŞUL: 68 °C SİLİKAT KUM FIRTINASI · KURAK';
+    case 'gasGiant':
+      return '🌀 AŞIRI BASINÇ: 920 km/s SÜPER FIRTINA · 420 BAR';
+    case 'amethyst':
+      return '⚡ AŞIRI KOŞUL: İYON FIRTINASI · 1.150 km/s AMETİST RÜZGARI';
+  }
+}
+
 export interface CelestialAnimItem {
   spinMesh?: THREE.Object3D;
   spinSpeed?: number;
@@ -336,14 +353,19 @@ function createPhotorealPlanetMaterial(
             }
           }
 
-          // Crisp polar ice caps over both sea and land
+          // Crisp polar ice caps + luminous polar aurora borealis over habitable worlds
           if (polarIce > 0.01) {
-            vec3 iceCol = vec3(0.86, 0.92, 0.98);
+            vec3 iceCol = vec3(0.84, 0.90, 0.96);
             albedo = mix(albedo, iceCol, polarIce);
-            specMask = mix(specMask, 0.42, polarIce);
+            specMask = mix(specMask, 0.36, polarIce);
             emissive *= (1.0 - polarIce);
           }
-          atmoStrength = 0.92;
+          float auroraBand = exp(-pow((absLat - 0.78) * 16.0, 2.0));
+          float auroraWave = 0.5 + 0.5 * sin(p.x * 14.0 + p.z * 11.0 + uTime * 1.4);
+          float auroraNight = smoothstep(0.15, -0.25, NdotLgeom);
+          emissive += mix(vec3(0.12, 0.95, 0.65), vec3(0.32, 0.65, 1.0), auroraWave) *
+                      auroraBand * auroraWave * auroraNight * 0.68;
+          atmoStrength = 0.85;
         } else if (uBiome == 1 || uBiome == 5) {
           // ── BANDED GAS GIANT & AMETHYST SUPER-GIANT ──
           float tFlow = uTime * 0.012;
@@ -467,20 +489,20 @@ function createPhotorealPlanetMaterial(
         vec3 sunsetCol = mix(vec3(1.0, 0.44, 0.16), uAtmoColor, 0.32);
 
         // Subtle starlight ambient bounce so night silhouettes remain readable yet dramatic
-        vec3 ambient = albedo * vec3(0.032, 0.044, 0.072);
-        vec3 lit = ambient + albedo * uSunColor * diffuse * 1.48;
-        lit += albedo * sunsetCol * twilightBand * 0.28 * atmoStrength;
+        vec3 ambient = albedo * vec3(0.022, 0.032, 0.056);
+        vec3 lit = ambient + albedo * uSunColor * diffuse * 1.18;
+        lit += albedo * sunsetCol * twilightBand * 0.24 * atmoStrength;
 
         // Crisp Blinn-Phong solar specular reflection on oceans & ice sheets
         vec3 H = normalize(L + V);
         float spec = pow(max(dot(N, H), 0.0), specPower) * specMask * dayMask;
-        lit += uSunColor * spec * 1.25;
+        lit += uSunColor * spec * 0.85;
 
         // Physically directional Fresnel atmospheric limb scatter (bright on sunlit limb, dark on night limb)
         float fresnel = pow(clamp(1.0 - clamp(dot(Ngeom, V), 0.0, 1.0), 0.0, 1.0), 3.2);
         float sunLimb = smoothstep(-0.28, 0.45, NdotLgeom);
         vec3 rimCol = mix(uAtmoColor, sunsetCol, twilightBand * 0.6);
-        lit += rimCol * fresnel * sunLimb * atmoStrength * 0.92;
+        lit += rimCol * fresnel * sunLimb * atmoStrength * 0.64;
 
         // Add self-illuminated night city lights / molten lava fissures / cryo-veins
         lit += emissive;
@@ -628,7 +650,7 @@ function createAtmosphereHaloMaterial(
         vec3 rayleighCol = mix(uColor, vec3(1.0, 0.48, 0.20), twilight * 0.48);
         vec3 finalCol = rayleighCol * (1.05 + mieGlow * 0.35) + vec3(1.0, 0.90, 0.72) * mieGlow * 0.48;
 
-        float alpha = clamp(halo * (0.04 + 0.96 * sunMask) * uIntensity * 0.68, 0.0, 0.92);
+        float alpha = clamp(halo * (0.04 + 0.96 * sunMask) * uIntensity * 0.48, 0.0, 0.72);
         gl_FragColor = vec4(finalCol, alpha);
       }
     `,
@@ -996,13 +1018,13 @@ function createRadiantSun(
   const glowMat = new THREE.SpriteMaterial({
     map: coronaTex,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.62,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     fog: false,
   });
   const glowSprite = new THREE.Sprite(glowMat);
-  glowSprite.scale.set(radius * 6.4, radius * 6.4, 1);
+  glowSprite.scale.set(radius * 5.2, radius * 5.2, 1);
   group.add(glowSprite);
   disposables.push(glowMat);
 
@@ -1029,13 +1051,13 @@ function createRadiantSun(
   const flareMat = new THREE.SpriteMaterial({
     map: flareTex,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.24,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     fog: false,
   });
   const flareSprite = new THREE.Sprite(flareMat);
-  flareSprite.scale.set(radius * 12.5, radius * 1.1, 1);
+  flareSprite.scale.set(radius * 10.2, radius * 0.85, 1);
   group.add(flareSprite);
   disposables.push(flareMat);
 
@@ -1292,6 +1314,7 @@ function addOrbitalStationToSystem(
     crystal: { name: 'ZÜMRÜT GÖZLEMEVİ', pos: [-460, 110, -520] },
     forge: { name: 'DEMİRHANE TERSANESİ', pos: [480, -85, -490] },
     citadel: { name: 'ASTRAL KONSEY İSTASYONU', pos: [-440, 130, -540] },
+    andromeda: { name: 'ANDROMEDA ÖNCÜ ÜSSÜ', pos: [460, 120, -520] },
   };
   const def = stationDefs[realm];
   const group = new THREE.Group();
@@ -2043,7 +2066,7 @@ export function createRealmSolarSystem(
       animItems,
       planetBodies,
     );
-  } else {
+  } else if (realmId === 'citadel') {
     // ── SAMANYOLU · GALAKTİK MERKEZ (KADİM ÇEKİRDEK) ──
     sunPos = new THREE.Vector3(0, 245, -860);
     const sunColor = 0xf2dcff;
@@ -2232,6 +2255,162 @@ export function createRealmSolarSystem(
       animItems,
       planetBodies,
     );
+  } else {
+    // ── REALM 5: ANDROMEDA YARIĞI (Unknown Galaxy · Gargantua Singularity) ──
+    sunPos = new THREE.Vector3(950, 260, -1850);
+    const sunColor = 0xb8f6ff;
+
+    // Monumental Gargantua Black Hole (pitch-black Event Horizon + Accretion Disk + Photon Ring)
+    const bhGroup = new THREE.Group();
+    bhGroup.position.copy(sunPos);
+
+    const horizonGeo = new THREE.SphereGeometry(135, 48, 36);
+    const horizonMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    bhGroup.add(new THREE.Mesh(horizonGeo, horizonMat));
+
+    const photonGeo = new THREE.TorusGeometry(144, 5.5, 16, 72);
+    const photonMat = new THREE.MeshBasicMaterial({
+      color: 0xffd28a,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const photonRing = new THREE.Mesh(photonGeo, photonMat);
+    bhGroup.add(photonRing);
+
+    const diskGeo = new THREE.RingGeometry(155, 460, 96, 1);
+    const diskMat = new THREE.MeshBasicMaterial({
+      color: 0xff7b36,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const diskMesh = new THREE.Mesh(diskGeo, diskMat);
+    diskMesh.rotation.x = Math.PI * 0.42;
+    diskMesh.rotation.y = 0.24;
+    bhGroup.add(diskMesh);
+
+    const outerDiskGeo = new THREE.RingGeometry(240, 560, 96, 1);
+    const outerDiskMat = new THREE.MeshBasicMaterial({
+      color: 0x00f5d4,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerDisk = new THREE.Mesh(outerDiskGeo, outerDiskMat);
+    outerDisk.rotation.x = Math.PI * 0.42;
+    outerDisk.rotation.y = 0.24;
+    bhGroup.add(outerDisk);
+
+    group.add(bhGroup);
+    disposables.push(horizonGeo, horizonMat, photonGeo, photonMat, diskGeo, diskMat, outerDiskGeo, outerDiskMat);
+    animItems.push({ spinMesh: diskMesh, spinSpeed: 0.14 });
+    animItems.push({ spinMesh: outerDisk, spinSpeed: -0.09 });
+
+    // 1. EDEN-X CENNETİ — Lush Alien Habitable World with Aurora & Cities
+    addPlanetToSystem(
+      group,
+      {
+        name: 'EDEN-X CENNETİ',
+        kind: 'terran',
+        radius: 175,
+        position: [-840, 70, -1080],
+        atmoColor: 0x2ce6a8,
+        atmoIntensity: 0.95,
+        spinSpeed: 0.022,
+        seed: 911,
+        hasClouds: true,
+        cloudTint: 0xe6fff8,
+        cloudDensity: 1.05,
+        axialTilt: 0.24,
+      },
+      sunPos,
+      sunColor,
+      disposables,
+      animItems,
+      planetBodies,
+    );
+
+    // 2. NYX-9 INFERNO — Extreme Molten Obsidian Hellworld
+    addPlanetToSystem(
+      group,
+      {
+        name: 'NYX-9 INFERNO',
+        kind: 'magma',
+        radius: 162,
+        position: [820, -90, -960],
+        atmoColor: 0xff4d2e,
+        atmoIntensity: 0.92,
+        spinSpeed: 0.028,
+        seed: 922,
+      },
+      sunPos,
+      sunColor,
+      disposables,
+      animItems,
+      planetBodies,
+    );
+
+    // 3. KRONOS-ZERO — Extreme Cryo Glacier World with Icy Rings
+    addPlanetToSystem(
+      group,
+      {
+        name: 'KRONOS-ZERO',
+        kind: 'ice',
+        radius: 184,
+        position: [-1260, -110, 620],
+        atmoColor: 0x5be8ff,
+        atmoIntensity: 0.88,
+        spinSpeed: 0.018,
+        seed: 933,
+        ring: {
+          inner: 235,
+          outer: 390,
+          innerColor: 0xb8f4ff,
+          outerColor: 0x3898ff,
+          tiltX: Math.PI * 0.44,
+          tiltY: 0.3,
+        },
+      },
+      sunPos,
+      sunColor,
+      disposables,
+      animItems,
+      planetBodies,
+    );
+
+    // 4. AETHERIA DEVİ — Massive Double-Ringed Amethyst Super-Giant
+    addPlanetToSystem(
+      group,
+      {
+        name: 'AETHERIA DEVİ',
+        kind: 'amethyst',
+        radius: 235,
+        position: [1320, 145, 780],
+        atmoColor: 0xd96bff,
+        atmoIntensity: 0.9,
+        spinSpeed: 0.014,
+        seed: 944,
+        ring: {
+          inner: 295,
+          outer: 510,
+          innerColor: 0x00f5d4,
+          outerColor: 0xd96bff,
+          tiltX: Math.PI * 0.41,
+          tiltY: -0.26,
+        },
+      },
+      sunPos,
+      sunColor,
+      disposables,
+      animItems,
+      planetBodies,
+    );
   }
 
   const realmAccentHex =
@@ -2241,7 +2420,9 @@ export function createRealmSolarSystem(
         ? 0x2ce6a8
         : realmId === 'forge'
           ? 0xff6b3d
-          : 0xd96bff;
+          : realmId === 'citadel'
+            ? 0xd96bff
+            : 0x00f5d4;
   const station = addOrbitalStationToSystem(group, realmId, realmAccentHex, disposables, animItems);
   addSolarCometToSystem(group, sunPos, realmAccentHex, disposables, animItems);
 

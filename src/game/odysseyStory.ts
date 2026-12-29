@@ -293,6 +293,7 @@ export function createInitialOdysseyState(): OdysseyState {
       crystal: [],
       forge: [],
       citadel: [],
+      andromeda: [],
     },
     visitedPlanetTotal: 0,
     relicsCollected: 0,

@@ -102,7 +102,7 @@ export interface RemoteLeaderboardEntry {
 export interface RemoteBeaconEntry {
   id: string;
   captain: string;
-  realm: 'helios' | 'crystal' | 'forge' | 'citadel';
+  realm: 'helios' | 'crystal' | 'forge' | 'citadel' | 'andromeda';
   message: string;
   x: number;
   y: number;
@@ -232,7 +232,7 @@ export function submitLeaderboardEntry(payload: {
 }
 
 export function fetchRealmBeacons(
-  realm: 'helios' | 'crystal' | 'forge' | 'citadel',
+  realm: 'helios' | 'crystal' | 'forge' | 'citadel' | 'andromeda',
 ): Promise<{ beacons: RemoteBeaconEntry[]; source: string }> {
   return fetchJsonWithTimeout(
     `/api/odyssey/beacons?realm=${encodeURIComponent(realm)}`,
@@ -243,7 +243,7 @@ export function fetchRealmBeacons(
 
 export function postRealmBeacon(payload: {
   captain: string;
-  realm: 'helios' | 'crystal' | 'forge' | 'citadel';
+  realm: 'helios' | 'crystal' | 'forge' | 'citadel' | 'andromeda';
   message: string;
   x: number;
   y: number;

@@ -57,6 +57,17 @@ export const REALM_BOSSES: Readonly<Record<RealmId, RealmBossDef>> = {
     coreHex: 0xf2c2ff,
     spawnAfterKills: 3,
   },
+  andromeda: {
+    realm: 'andromeda',
+    name: 'ANDROMEDA LEVİATHAN',
+    title: 'Bilinmeyen Galaksi Boşluk Hükümdarı',
+    maxHp: 54,
+    scoreReward: 4200,
+    creditReward: 1200,
+    accentHex: 0x00f5d4,
+    coreHex: 0xff4df0,
+    spawnAfterKills: 3,
+  },
 };
 
 export function getRealmBoss(realm: RealmId): RealmBossDef {

@@ -54,6 +54,7 @@ const REALM_EVENT_POOL: Record<RealmId, readonly [CosmicEventId, CosmicEventId, 
   crystal: ['ion_storm', 'meteor_shower', 'solar_surge'],
   forge: ['meteor_shower', 'solar_surge', 'ion_storm'],
   citadel: ['ion_storm', 'solar_surge', 'meteor_shower'],
+  andromeda: ['ion_storm', 'meteor_shower', 'solar_surge'],
 };
 
 export function createInitialCosmicEventState(): CosmicEventRuntimeState {

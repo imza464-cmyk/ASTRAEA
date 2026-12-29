@@ -49,6 +49,12 @@ const REALM_PLANETS: Readonly<Record<RealmId, readonly string[]>> = {
     'SAMANYOLU TACI',
     'KANYON KADİM',
   ],
+  andromeda: [
+    'EDEN-X CENNETİ',
+    'NYX-9 INFERNO',
+    'KRONOS-ZERO',
+    'AETHERIA DEVİ',
+  ],
 };
 
 function hexCss(colorHex: number): string {

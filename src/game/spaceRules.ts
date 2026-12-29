@@ -2,7 +2,7 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type GameOutcome = 'none' | 'victory' | 'defeat';
 export type GameMode = 'explore' | 'combat';
 export type EnemyArchetype = 'interceptor' | 'orbiter' | 'dreadnought';
-export type RealmId = 'helios' | 'crystal' | 'forge' | 'citadel';
+export type RealmId = 'helios' | 'crystal' | 'forge' | 'citadel' | 'andromeda';
 export type CosmicWonderStyle = 'astrolabe' | 'monolith' | 'archway';
 
 export interface Vec3Like {
@@ -26,6 +26,7 @@ export interface PortalDestination {
   label: string;
   position: Vec3Like;
   colorHex: number;
+  isWormhole?: boolean;
 }
 
 export interface RealmConfig {
@@ -179,6 +180,35 @@ export const REALM_WONDERS: Record<RealmId, readonly CosmicWonderDef[]> = {
       position: { x: -285, y: -24, z: -565 },
     },
   ],
+  andromeda: [
+    {
+      key: 'andromeda:singularity_eye',
+      realm: 'andromeda',
+      name: 'GARGANTUA GÖZLEMEVİ',
+      lore: 'Bilinmeyen Andromeda Yarığındaki süper kütleli kara deliğin zaman bükülmesini ölçen yabancı yapı.',
+      style: 'astrolabe',
+      colorHex: 0x00f5d4,
+      position: { x: 165, y: 24, z: -310 },
+    },
+    {
+      key: 'andromeda:xeno_monolith',
+      realm: 'andromeda',
+      name: 'YABANCI MONOLİT AĞI',
+      lore: 'Samanyolu dışındaki eski bir uygarlığın bıraktığı, yıldız haritası yayan gizemli kara dikilitaş.',
+      style: 'monolith',
+      colorHex: 0xff3df0,
+      position: { x: -290, y: 18, z: -480 },
+    },
+    {
+      key: 'andromeda:einstein_arch',
+      realm: 'andromeda',
+      name: 'EINSTEIN-ROSEN ÇEKİRDEĞİ',
+      lore: 'İki galaksiyi birbirine bağlayan hiper-uzay solucan deliğinin titreşen kuantum kapısı.',
+      style: 'archway',
+      colorHex: 0x55d8ff,
+      position: { x: 260, y: -26, z: -580 },
+    },
+  ],
 };
 
 export const REALM_CONFIGS: readonly RealmConfig[] = [
@@ -216,6 +246,13 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
         label: 'KIZIL DEMİRHANE',
         position: { x: -275, y: -16, z: -265 },
         colorHex: 0xff6b3d,
+      },
+      {
+        targetRealm: 'andromeda',
+        label: 'SOLUCAN DELİĞİ · ANDROMEDA',
+        position: { x: 18, y: 36, z: -520 },
+        colorHex: 0x00f5d4,
+        isWormhole: true,
       },
     ],
   },
@@ -328,6 +365,45 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
         label: 'KIZIL DEMİRHANE',
         position: { x: 195, y: -8, z: -225 },
         colorHex: 0xff6b3d,
+      },
+      {
+        targetRealm: 'andromeda',
+        label: 'SOLUCAN DELİĞİ · ANDROMEDA',
+        position: { x: 0, y: 42, z: -480 },
+        colorHex: 0x00f5d4,
+        isWormhole: true,
+      },
+    ],
+  },
+  {
+    id: 'andromeda',
+    index: 5,
+    name: 'ANDROMEDA YARIĞI',
+    subtitle: 'Bilinmeyen Galaksi · Gargantua Tekilliği',
+    relicCount: 3,
+    maxEnemies: 9,
+    spawnInterval: 3.1,
+    enemySpeedScale: 1.42,
+    enemyFireRateScale: 1.38,
+    archetypeWeights: {
+      interceptor: 0.25,
+      orbiter: 0.35,
+      dreadnought: 0.4,
+    },
+    accentHex: 0x00f5d4,
+    skyTopHex: 0x040718,
+    skyMidHex: 0x160934,
+    skyBottomHex: 0x031822,
+    fogHex: 0x07091e,
+    keyLightHex: 0xb8f6ff,
+    hemiSkyHex: 0x45e8d8,
+    portals: [
+      {
+        targetRealm: 'helios',
+        label: 'SAMANYOLU DÖNÜŞ SOLUCAN DELİĞİ',
+        position: { x: 0, y: 24, z: -380 },
+        colorHex: 0xf5a623,
+        isWormhole: true,
       },
     ],
   },
