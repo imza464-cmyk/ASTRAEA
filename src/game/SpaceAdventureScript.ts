@@ -407,6 +407,15 @@ export class SpaceAdventureScript extends THREE.Object3D {
   private asteroidHp: number[] = [];
   private wormholeJumpTunnel!: WormholeJumpTunnelRig;
   private wormholeJumpTimer = 0;
+  private wormholePhase: 'idle' | 'transit' | 'exit' = 'idle';
+  private pendingWormholeJump: {
+    targetRealm: RealmId;
+    portalColorCss: string;
+    portalColorHex: number;
+    label: string;
+    firstDiscovery: boolean;
+    bonusPoints: number;
+  } | null = null;
   private readonly realmPortals: RealmPortalEntity[] = [];
 
   private hullBumpTex!: THREE.CanvasTexture;
@@ -1199,6 +1208,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.scannerActive = false;
     this.scannerCooldown = 0;
     this.scannerPulse.mesh.visible = false;
+    this.wormholePhase = 'idle';
+    this.wormholeJumpTimer = 0;
+    this.pendingWormholeJump = null;
+    this.wormholeJumpTunnel.mesh.visible = false;
     this.combatAbilities = createCombatAbilitiesState();
     this.lockedEnemyId = null;
     this.hud.syncTargetLock(null);
@@ -1274,6 +1287,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
     document.exitPointerLock?.();
     this.input.clearAll();
     this.pendingDefeat = false;
+    this.wormholePhase = 'idle';
+    this.wormholeJumpTimer = 0;
+    this.pendingWormholeJump = null;
+    this.wormholeJumpTunnel.mesh.visible = false;
     this.cockpitRig.group.visible = false;
     this.shipRig.group.visible = true;
     this.hud.setCommsOpen(false);
@@ -2562,18 +2579,74 @@ export class SpaceAdventureScript extends THREE.Object3D {
   }
 
   private updateWormholeJumpTunnel(dt: number): void {
-    if (this.wormholeJumpTimer <= 0) {
+    if (this.wormholePhase === 'idle') {
       if (this.wormholeJumpTunnel.mesh.visible) {
         this.wormholeJumpTunnel.mesh.visible = false;
       }
       return;
     }
+
     this.wormholeJumpTimer = Math.max(0, this.wormholeJumpTimer - dt);
     this.wormholeJumpTunnel.mesh.visible = true;
     this.wormholeJumpTunnel.material.uniforms.uTime.value = this.elapsedClock;
-    const fade = Math.min(1, this.wormholeJumpTimer / 0.65);
-    this.wormholeJumpTunnel.material.uniforms.uOpacity.value = fade * 0.88;
-    this.wormholeJumpTunnel.mesh.rotation.z += dt * 2.4;
+    this.wormholeJumpTunnel.capMaterial.uniforms.uTime.value = this.elapsedClock;
+    this.wormholeJumpTunnel.mesh.rotation.z += dt * (this.wormholePhase === 'transit' ? 1.85 : 2.8);
+
+    if (this.wormholePhase === 'transit') {
+      // 100% opaque spacetime tunnel: destination galaxy stays completely hidden until exit!
+      this.wormholeJumpTunnel.material.uniforms.uOpacity.value = 1.0;
+      this.wormholeJumpTunnel.capMaterial.uniforms.uOpacity.value = 1.0;
+      this.cameraTrauma = Math.max(this.cameraTrauma, 0.24);
+
+      if (this.wormholeJumpTimer <= 0 && this.pendingWormholeJump) {
+        const jump = this.pendingWormholeJump;
+        this.pendingWormholeJump = null;
+        this.wormholePhase = 'exit';
+        this.wormholeJumpTimer = 0.72;
+
+        // NOW reveal the new galaxy at the exact moment of exiting the wormhole!
+        this.hud.triggerWarpFlash(jump.portalColorCss);
+        this.sound.playWarpUnlock();
+        this.resetShipToSpawn(22, 34);
+        this.buildRealmWorld(jump.targetRealm);
+        this.particles.emitBurst(this.shipPos, 36, jump.portalColorHex, 10, 36, 0.78, 0.72);
+        this.spawnShockwave(this.shipPos, jump.portalColorHex, 52, 0.85);
+        this.hud.syncState(this.state);
+        this.renderRadar();
+
+        if (!this.runtime.renderer.xr.isPresenting && !this.isFirstPersonCockpitActive()) {
+          this.runtime.camera.position.set(0, 3.6, 32.5);
+          this.camCurrentLook.set(0, 0.6, -12);
+          this.runtime.camera.lookAt(this.camCurrentLook);
+        }
+
+        const destCfg = getRealmConfig(jump.targetRealm);
+        if (jump.targetRealm === 'andromeda') {
+          this.hud.showBanner(
+            `◈ SOLUCAN DELİĞİ AŞILDI · BİLİNMEYEN GALAKSİ: ${destCfg.name} (GARGANTUA TEKİLLİĞİ)`,
+            4800,
+          );
+          this.sound.speak(
+            'Uyarı Kaptan. Samanyolu dışına çıktık. Bilinmeyen Andromeda Yarığı ve dev kara delik tespit edildi.',
+          );
+        } else {
+          this.hud.showBanner(
+            `◈ SOLUCAN DELİĞİNDEN SAMANYOLU'NA DÖNÜLDÜ: ${destCfg.name}`,
+            3400,
+          );
+        }
+      }
+      return;
+    }
+
+    // Exit phase: smoothly dissolve tunnel walls to reveal the new galaxy ahead
+    const fade = Math.max(0, Math.min(1, this.wormholeJumpTimer / 0.72));
+    this.wormholeJumpTunnel.material.uniforms.uOpacity.value = fade;
+    this.wormholeJumpTunnel.capMaterial.uniforms.uOpacity.value = fade * fade;
+    if (this.wormholeJumpTimer <= 0) {
+      this.wormholePhase = 'idle';
+      this.wormholeJumpTunnel.mesh.visible = false;
+    }
   }
 
   private updateWarpLinesVisual(dt: number, boostActive: boolean): void {
@@ -3499,12 +3572,42 @@ export class SpaceAdventureScript extends THREE.Object3D {
         return;
       }
 
-      // Active Realm Warp Portal -> immediate hyperspace jump into destination realm's map!
+      // Active Realm Warp Portal -> Wormhole 2-phase opaque transit vs instant intra-galaxy warp
       const warp = travelToRealm(this.state, portal.targetRealm);
       if (!warp.traveled) return;
 
       this.state = warp.state;
       this.saveBestScore(this.state.bestScore);
+
+      const isWormholeJump =
+        portal.targetRealm === 'andromeda' || portal.label.includes('SOLUCAN');
+
+      if (isWormholeJump) {
+        this.warpCooldown = 4.2;
+        this.cameraTrauma = 0.42;
+        this.wormholePhase = 'transit';
+        this.wormholeJumpTimer = 2.6;
+        this.pendingWormholeJump = {
+          targetRealm: portal.targetRealm,
+          portalColorCss: portal.colorCss,
+          portalColorHex: portal.colorHex,
+          label: portal.label,
+          firstDiscovery: warp.firstDiscovery,
+          bonusPoints: warp.bonusPoints,
+        };
+        this.wormholeJumpTunnel.mesh.visible = true;
+        this.wormholeJumpTunnel.material.uniforms.uOpacity.value = 1.0;
+        this.wormholeJumpTunnel.capMaterial.uniforms.uOpacity.value = 1.0;
+        this.sound.playWarpUnlock();
+        this.hud.showBanner(
+          portal.targetRealm === 'andromeda'
+            ? '◈ SOLUCAN DELİĞİNE GİRİLDİ · BİLİNMEYEN GALAKSİYE SIÇRAMA...'
+            : '◈ SOLUCAN DELİĞİNE GİRİLDİ · SAMANYOLU ROTASI HESAPLANIYOR...',
+          2500,
+        );
+        return;
+      }
+
       this.warpCooldown = 1.1;
       this.cameraTrauma = 0.35;
       this.hud.triggerWarpFlash(portal.colorCss);
@@ -3516,29 +3619,14 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.hud.syncState(this.state);
       this.renderRadar();
 
-      if (!this.runtime.renderer.xr.isPresenting) {
+      if (!this.runtime.renderer.xr.isPresenting && !this.isFirstPersonCockpitActive()) {
         this.runtime.camera.position.set(0, 3.6, 32.5);
         this.camCurrentLook.set(0, 0.6, -12);
         this.runtime.camera.lookAt(this.camCurrentLook);
       }
 
       const destCfg = getRealmConfig(portal.targetRealm);
-      if (portal.targetRealm === 'andromeda') {
-        this.wormholeJumpTimer = 1.75;
-        this.wormholeJumpTunnel.mesh.visible = true;
-        this.spawnShockwave(this.shipPos, 0x00f5d4, 52, 0.85);
-        this.hud.showBanner(
-          `◈ SOLUCAN DELİĞİ AŞILDI · BİLİNMEYEN GALAKSİ: ${destCfg.name} (GARGANTUA TEKİLLİĞİ)`,
-          4800,
-        );
-        this.sound.speak(
-          'Uyarı Kaptan. Samanyolu dışına çıktık. Bilinmeyen Andromeda Yarığı ve dev kara delik tespit edildi.',
-        );
-      } else if (portal.label.includes('SOLUCAN')) {
-        this.wormholeJumpTimer = 1.5;
-        this.wormholeJumpTunnel.mesh.visible = true;
-        this.hud.showBanner(`◈ SOLUCAN DELİĞİNDEN SAMANYOLU'NA DÖNÜLDÜ: ${destCfg.name}`, 3200);
-      } else if (warp.firstDiscovery) {
+      if (warp.firstDiscovery) {
         this.hud.showBanner(
           `YENİ DİYAR KEŞFEDİLDİ: ${destCfg.name} (+${warp.bonusPoints} · +1 KALKAN)`,
           3400,

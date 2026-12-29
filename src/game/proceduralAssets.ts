@@ -3332,35 +3332,101 @@ export function createAlienEnemyMesh(
 }
 
 export interface WormholeJumpTunnelRig {
-  mesh: THREE.Mesh;
+  mesh: THREE.Group;
   material: THREE.ShaderMaterial;
+  capMaterial: THREE.ShaderMaterial;
 }
 
 /**
- * Full-wrap 3D Einstein-Rosen Wormhole hyper-tunnel cylinder attached to the
- * camera during intergalactic jumps so players physically fly through a swirling
- * spacetime vortex instead of an instant cut.
+ * Fully opaque curved 3D Einstein-Rosen Wormhole hyper-tunnel + sealed vortex end-cap
+ * attached to the camera. Blocks 100% of the outside universe during transit while
+ * keeping the closer 3D cockpit interior visible in front of the tunnel walls.
  */
 export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
-  const geo = new THREE.CylinderGeometry(8.5, 2.8, 120, 36, 1, true);
+  const group = new THREE.Group();
+  group.name = 'WormholeJumpTunnel';
+
+  const geo = new THREE.CylinderGeometry(5.6, 3.2, 126, 48, 28, true);
   geo.rotateX(Math.PI * 0.5);
-  geo.translate(0, 0, -56);
+  geo.translate(0, 0, -58);
 
   const material = new THREE.ShaderMaterial({
     transparent: true,
     side: THREE.BackSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+    blending: THREE.NormalBlending,
+    depthTest: true,
+    depthWrite: true,
     uniforms: {
       uTime: { value: 0 },
-      uOpacity: { value: 0 },
+      uOpacity: { value: 1 },
+      uColorA: { value: new THREE.Color(0x00e5c8) },
+      uColorB: { value: new THREE.Color(0x8e44ff) },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vDepth;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float d = clamp(-p.z / 120.0, 0.0, 1.0);
+        vDepth = d;
+        // Organic curved spacetime bend down the length of the wormhole
+        p.x += sin(d * 5.2 - uTime * 3.2) * d * d * 4.2;
+        p.y += cos(d * 4.4 - uTime * 2.6) * d * d * 3.1;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying vec2 vUv;
+      varying float vDepth;
+      void main() {
+        float ang = vUv.x * 6.2831853;
+        float flow = vUv.y * 18.0 - uTime * 11.5;
+        float spiralA = 0.5 + 0.5 * sin(ang * 7.0 + flow);
+        float spiralB = 0.5 + 0.5 * sin(ang * 13.0 - flow * 1.35 + vDepth * 9.0);
+        float streaks = pow(0.5 + 0.5 * sin(ang * 26.0 + vDepth * 24.0 - uTime * 16.0), 3.0);
+        float pulseRings = smoothstep(0.76, 0.99, 0.5 + 0.5 * sin(vDepth * 34.0 - uTime * 15.0));
+
+        // Deep opaque space-void base so outside stars/planets NEVER bleed through
+        vec3 baseVoid = vec3(0.015, 0.025, 0.075);
+        vec3 energy = mix(uColorA, uColorB, spiralA * 0.7 + spiralB * 0.3);
+        vec3 col = baseVoid + energy * (0.34 + 0.52 * spiralA * spiralB);
+        col += vec3(0.78, 0.96, 1.0) * (streaks * 0.48 + pulseRings * 0.42);
+        // Bright singularity core pull at the far end of the tunnel
+        col = mix(col, vec3(0.82, 0.98, 1.0), smoothstep(0.78, 1.0, vDepth) * 0.72);
+
+        gl_FragColor = vec4(col, clamp(uOpacity, 0.0, 1.0));
+      }
+    `,
+  });
+
+  const wallMesh = new THREE.Mesh(geo, material);
+  wallMesh.frustumCulled = false;
+  group.add(wallMesh);
+
+  // Sealed glowing vortex end-cap closing the far mouth of the tunnel
+  const capGeo = new THREE.CircleGeometry(9.5, 36);
+  const capMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+    depthTest: true,
+    depthWrite: true,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
       uColorA: { value: new THREE.Color(0x00f5d4) },
-      uColorB: { value: new THREE.Color(0xd96bff) },
+      uColorB: { value: new THREE.Color(0xb05cff) },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() {
-        vUv = uv;
+        vUv = uv * 2.0 - 1.0;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -3371,23 +3437,19 @@ export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
       uniform vec3 uColorB;
       varying vec2 vUv;
       void main() {
-        float ang = vUv.x * 6.2831853;
-        float depth = vUv.y;
-        float spiral = 0.5 + 0.5 * sin(ang * 8.0 + depth * 22.0 - uTime * 14.0);
-        float streaks = 0.5 + 0.5 * sin(ang * 24.0 - uTime * 9.0) * sin(depth * 40.0 - uTime * 22.0);
-        float rings = smoothstep(0.65, 0.98, sin(depth * 32.0 - uTime * 18.0) * 0.5 + 0.5);
-        vec3 col = mix(uColorA, uColorB, spiral);
-        col += vec3(0.95, 0.98, 1.0) * (rings * 0.65 + streaks * 0.35);
-        float edgeFade = smoothstep(0.0, 0.14, depth) * smoothstep(1.0, 0.78, depth);
-        float alpha = edgeFade * (0.42 + 0.58 * spiral) * uOpacity;
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+        float r = length(vUv);
+        float a = atan(vUv.y, vUv.x);
+        float swirl = 0.5 + 0.5 * sin(a * 6.0 - uTime * 9.0 + r * 14.0);
+        vec3 col = mix(vec3(0.92, 0.99, 1.0), mix(uColorA, uColorB, swirl), smoothstep(0.05, 0.85, r));
+        gl_FragColor = vec4(col, clamp(uOpacity, 0.0, 1.0));
       }
     `,
   });
+  const capMesh = new THREE.Mesh(capGeo, capMaterial);
+  capMesh.position.set(0, 0, -118);
+  capMesh.frustumCulled = false;
+  group.add(capMesh);
 
-  const mesh = new THREE.Mesh(geo, material);
-  mesh.visible = false;
-  mesh.frustumCulled = false;
-  mesh.name = 'WormholeJumpTunnel';
-  return { mesh, material };
+  group.visible = false;
+  return { mesh: group, material, capMaterial };
 }
