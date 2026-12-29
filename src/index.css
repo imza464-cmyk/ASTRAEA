@@ -3101,6 +3101,74 @@ body[data-photo='on'] .achievement-toast {
   text-align: center;
 }
 
+/* ── 3D Cockpit Projected Waypoint Marker & Radar Map Button ── */
+.hud-radar-btn {
+  background: rgba(14, 34, 62, 0.75);
+  border: 1px solid rgba(56, 217, 245, 0.35);
+  border-radius: 99px;
+  padding: 2px 9px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.hud-radar-btn:hover {
+  border-color: #7aeaff;
+  color: #ffffff;
+}
+
+.nav-waypoint-marker {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-left: -48px;
+  margin-top: -16px;
+  width: 96px;
+}
+.nav-waypoint-marker.hidden {
+  display: none;
+}
+.nav-marker-diamond {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #38f2d4;
+  transform: rotate(45deg);
+  box-shadow: 0 0 12px rgba(56, 242, 212, 0.75);
+  background: rgba(56, 242, 212, 0.14);
+}
+.nav-marker-arrow {
+  display: none;
+  font-size: 0.78rem;
+  color: #38f2d4;
+  text-shadow: 0 0 10px rgba(56, 242, 212, 0.9);
+}
+.nav-waypoint-marker.offscreen .nav-marker-diamond {
+  display: none;
+}
+.nav-waypoint-marker.offscreen .nav-marker-arrow {
+  display: block;
+}
+.nav-marker-label {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #9effef;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+}
+.nav-marker-dist {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 0.64rem;
+  color: #cfe8ff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+
 
 
 

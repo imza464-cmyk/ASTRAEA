@@ -1767,6 +1767,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
     this.updateShockwaves(dt);
     this.updateWarpLinesVisual(dt, boostActive);
+    this.updateProjectedNavMarker();
 
     this.checkRealmPortals(dt);
 
@@ -3482,6 +3483,13 @@ export class SpaceAdventureScript extends THREE.Object3D {
           radius: planet.radius,
         });
       }
+      this.radarBlips.push({
+        dx: activeSolar.station.position.x - this.shipPos.x,
+        dy: activeSolar.station.position.y - this.shipPos.y,
+        dz: activeSolar.station.position.z - this.shipPos.z,
+        kind: 'gate',
+        color: '#9ee8ff',
+      });
     }
 
     for (const portal of this.realmPortals) {
@@ -3600,6 +3608,18 @@ export class SpaceAdventureScript extends THREE.Object3D {
           subtitle: visitedInRealm.includes(planet.name) ? 'Yörünge Keşfedildi' : 'Keşfedilmemiş Gezegen',
         });
       }
+      nodes.push({
+        id: `station:${activeSolar.station.name}`,
+        name: activeSolar.station.name,
+        kind: 'gate',
+        x: activeSolar.station.position.x,
+        y: activeSolar.station.position.y,
+        z: activeSolar.station.position.z,
+        radius: 55,
+        colorCss: '#9ee8ff',
+        visited: false,
+        subtitle: 'Dönen Yörünge Uzay İstasyonu',
+      });
     }
 
     for (const portal of this.realmPortals) {
@@ -3648,6 +3668,63 @@ export class SpaceAdventureScript extends THREE.Object3D {
       nodes,
       lockedNodeId: this.lockedMapNodeId,
     };
+  }
+
+  private updateProjectedNavMarker(): void {
+    if (!this.aiWaypointPos || this.hud.isAnyOverlayOpen()) {
+      this.hud.syncNavMarker(null);
+      return;
+    }
+
+    // Track moving Kepler-orbit planets live when locked from the Star Map
+    if (this.lockedMapNodeId?.startsWith('planet:')) {
+      const planetName = this.lockedMapNodeId.slice('planet:'.length);
+      const activeSolar = this.solarSystems[this.state.realm];
+      const movingPlanet = activeSolar?.planetBodies.find((p) => p.name === planetName);
+      if (movingPlanet) {
+        this.aiWaypointPos.copy(movingPlanet.position);
+      }
+    }
+
+    const dist = this.shipPos.distanceTo(this.aiWaypointPos);
+    const camera = this.runtime.camera;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+
+    _v1.copy(this.aiWaypointPos).project(camera);
+    const behind = _v1.z > 1;
+    let ndcX = behind ? -_v1.x : _v1.x;
+    let ndcY = behind ? -_v1.y : _v1.y;
+    const offscreen = behind || Math.abs(ndcX) > 0.92 || Math.abs(ndcY) > 0.88;
+
+    let sx = (ndcX * 0.5 + 0.5) * w;
+    let sy = (-ndcY * 0.5 + 0.5) * h;
+    let angleDeg = 0;
+
+    if (offscreen) {
+      const dx = sx - w * 0.5;
+      const dy = sy - h * 0.5;
+      const angle = Math.atan2(dy, dx);
+      angleDeg = (angle * 180) / Math.PI + 90;
+      const pad = 54;
+      const maxX = w * 0.5 - pad;
+      const maxY = h * 0.5 - pad;
+      const scale = Math.min(
+        maxX / Math.max(0.001, Math.abs(Math.cos(angle))),
+        maxY / Math.max(0.001, Math.abs(Math.sin(angle))),
+      );
+      sx = w * 0.5 + Math.cos(angle) * scale;
+      sy = h * 0.5 + Math.sin(angle) * scale;
+    }
+
+    this.hud.syncNavMarker({
+      x: sx,
+      y: sy,
+      label: (this.aiWaypointLabel ?? 'ROTA').replace(/^ROTA:\s*/i, ''),
+      distMeters: dist,
+      offscreen,
+      angleDeg,
+    });
   }
 
   private async checkGeminiBackendStatus(): Promise<void> {

@@ -12,6 +12,30 @@ export interface CelestialAnimItem {
   orbitPivot?: THREE.Object3D;
   orbitSpeed?: number;
   shaderMat?: THREE.ShaderMaterial;
+  keplerOrbit?: {
+    group: THREE.Object3D;
+    bodyInfo: PlanetBodyInfo;
+    radius: number;
+    y: number;
+    angle: number;
+    angularSpeed: number;
+    ringMat?: THREE.ShaderMaterial;
+  };
+  cometOrbit?: {
+    group: THREE.Object3D;
+    rx: number;
+    rz: number;
+    yAmp: number;
+    angle: number;
+    speed: number;
+    sunPos: THREE.Vector3;
+  };
+}
+
+export interface StationInfo {
+  name: string;
+  position: THREE.Vector3;
+  colorCss: string;
 }
 
 export interface PlanetBodyInfo {
@@ -30,6 +54,7 @@ export interface RealmSolarSystem {
   disposables: Array<THREE.BufferGeometry | THREE.Material>;
   sunDirection: THREE.Vector3;
   planetBodies: PlanetBodyInfo[];
+  station: StationInfo;
 }
 
 const PLANET_BIOME_ID: Record<PlanetKind, number> = {
@@ -1089,14 +1114,15 @@ function addPlanetToSystem(
   planetGroup.add(orbitRingMesh);
   disposables.push(orbitRingGeo, orbitRingMat);
 
-  planetBodies.push({
+  const bodyInfo: PlanetBodyInfo = {
     name: spec.name,
     kind: spec.kind,
     position: planetCenter.clone(),
     radius: spec.radius,
     colorCss: hexToCssColor(spec.atmoColor),
     orbitRingMat,
-  });
+  };
+  planetBodies.push(bodyInfo);
 
   // Exact physical direction from this planet toward the realm's primary star!
   const localSunDir = new THREE.Vector3().subVectors(sunPos, planetCenter).normalize();
@@ -1152,7 +1178,8 @@ function addPlanetToSystem(
   planetGroup.add(atmoMesh);
   disposables.push(atmoGeo, atmoMat);
 
-  // Planet-eclipse-shadowed multi-band planetary rings
+  // Planet-eclipse-shadowed multi-band planetary rings + 3D Instanced ice/rock ring belt
+  let createdRingMat: THREE.ShaderMaterial | undefined;
   if (spec.ring) {
     const ringGeo = new THREE.RingGeometry(spec.ring.inner, spec.ring.outer, 128, 1);
     const ringMat = createPhotorealRingMaterial(
@@ -1165,11 +1192,64 @@ function addPlanetToSystem(
       localSunDir,
       sunColorHex,
     );
+    createdRingMat = ringMat;
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
     ringMesh.rotation.x = spec.ring.tiltX;
     ringMesh.rotation.y = spec.ring.tiltY;
     planetGroup.add(ringMesh);
     disposables.push(ringGeo, ringMat);
+
+    // 3D Instanced planetary ring rock/ice particles inside the ring plane
+    const rockCount = 180;
+    const rockGeo = new THREE.DodecahedronGeometry(1.0, 0);
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: spec.ring.innerColor,
+      roughness: 0.55,
+      metalness: 0.25,
+    });
+    const instRocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+    const dummy = new THREE.Object3D();
+    let rSeed = Math.floor(spec.seed * 97 + 13) >>> 0;
+    const nextRand = () => {
+      rSeed = (rSeed * 1664525 + 1013904223) >>> 0;
+      return rSeed / 4294967296;
+    };
+    const span = spec.ring.outer - spec.ring.inner;
+    for (let i = 0; i < rockCount; i++) {
+      const a = nextRand() * Math.PI * 2;
+      const dist = spec.ring.inner + nextRand() * span;
+      const thick = (nextRand() - 0.5) * 8;
+      dummy.position.set(Math.cos(a) * dist, Math.sin(a) * dist, thick);
+      dummy.rotation.set(nextRand() * 6, nextRand() * 6, nextRand() * 6);
+      const s = 1.6 + nextRand() * 3.8;
+      dummy.scale.set(s, s * (0.6 + nextRand() * 0.6), s * (0.6 + nextRand() * 0.6));
+      dummy.updateMatrix();
+      instRocks.setMatrixAt(i, dummy.matrix);
+    }
+    instRocks.instanceMatrix.needsUpdate = true;
+    const rockBeltPivot = new THREE.Group();
+    rockBeltPivot.rotation.x = spec.ring.tiltX;
+    rockBeltPivot.rotation.y = spec.ring.tiltY;
+    rockBeltPivot.add(instRocks);
+    planetGroup.add(rockBeltPivot);
+    disposables.push(rockGeo, rockMat);
+  }
+
+  // Gentle Keplerian orbital motion (T^2 ~ a^3): inner worlds drift slightly faster
+  const orbitR = Math.hypot(planetCenter.x, planetCenter.z);
+  if (orbitR > 250) {
+    const angularSpeed = 0.0038 / Math.pow(orbitR / 1000, 1.5);
+    animItems.push({
+      keplerOrbit: {
+        group: planetGroup,
+        bodyInfo,
+        radius: orbitR,
+        y: planetCenter.y,
+        angle: Math.atan2(planetCenter.z, planetCenter.x),
+        angularSpeed,
+        ringMat: createdRingMat,
+      },
+    });
   }
 
   // Orbiting cratered photorealistic moons
@@ -1194,6 +1274,199 @@ function addPlanetToSystem(
   }
 
   parent.add(planetGroup);
+}
+
+/**
+ * Adds a monumental rotating O'Neill / Torus deep-space orbital station
+ * with counter-rotating habitat rings, solar array wings, and docking beacons.
+ */
+function addOrbitalStationToSystem(
+  parent: THREE.Group,
+  realm: RealmId,
+  accentHex: number,
+  disposables: Array<THREE.BufferGeometry | THREE.Material>,
+  animItems: CelestialAnimItem[],
+): StationInfo {
+  const stationDefs: Record<RealmId, { name: string; pos: [number, number, number] }> = {
+    helios: { name: 'HELIOS İLERİ KARAKOLU', pos: [420, 95, -560] },
+    crystal: { name: 'ZÜMRÜT GÖZLEMEVİ', pos: [-460, 110, -520] },
+    forge: { name: 'DEMİRHANE TERSANESİ', pos: [480, -85, -490] },
+    citadel: { name: 'ASTRAL KONSEY İSTASYONU', pos: [-440, 130, -540] },
+  };
+  const def = stationDefs[realm];
+  const group = new THREE.Group();
+  group.position.set(...def.pos);
+  group.name = `OrbitalStation_${realm}`;
+
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: 0xc2d0e4,
+    roughness: 0.32,
+    metalness: 0.78,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: 0x26324a,
+    roughness: 0.45,
+    metalness: 0.65,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+    metalness: 0.3,
+  });
+  const solarMat = new THREE.MeshStandardMaterial({
+    color: 0x16396b,
+    emissive: 0x0a2248,
+    emissiveIntensity: 0.55,
+    roughness: 0.18,
+    metalness: 0.85,
+  });
+  disposables.push(hullMat, darkMat, glowMat, solarMat);
+
+  // Central docking spire
+  const spireGeo = new THREE.CylinderGeometry(5.5, 7.5, 62, 16);
+  const spire = new THREE.Mesh(spireGeo, hullMat);
+  group.add(spire);
+  disposables.push(spireGeo);
+
+  // Rotating outer habitat torus + spokes
+  const ringPivotA = new THREE.Group();
+  const outerTorusGeo = new THREE.TorusGeometry(32, 3.6, 12, 48);
+  const outerTorus = new THREE.Mesh(outerTorusGeo, hullMat);
+  outerTorus.rotation.x = Math.PI * 0.5;
+  ringPivotA.add(outerTorus);
+
+  const windowRingGeo = new THREE.TorusGeometry(32, 1.0, 8, 48);
+  const windowRing = new THREE.Mesh(windowRingGeo, glowMat);
+  windowRing.rotation.x = Math.PI * 0.5;
+  windowRing.position.y = 3.2;
+  ringPivotA.add(windowRing);
+
+  const spokeGeo = new THREE.BoxGeometry(62, 2.2, 2.4);
+  const spoke1 = new THREE.Mesh(spokeGeo, darkMat);
+  const spoke2 = new THREE.Mesh(spokeGeo, darkMat);
+  spoke2.rotation.y = Math.PI * 0.5;
+  ringPivotA.add(spoke1, spoke2);
+  group.add(ringPivotA);
+  disposables.push(outerTorusGeo, windowRingGeo, spokeGeo);
+  animItems.push({ spinMesh: ringPivotA, spinSpeed: 0.22 });
+
+  // Counter-rotating lower industrial ring
+  const ringPivotB = new THREE.Group();
+  ringPivotB.position.y = -14;
+  const innerTorusGeo = new THREE.TorusGeometry(19, 2.4, 10, 36);
+  const innerTorus = new THREE.Mesh(innerTorusGeo, darkMat);
+  innerTorus.rotation.x = Math.PI * 0.5;
+  ringPivotB.add(innerTorus);
+  group.add(ringPivotB);
+  disposables.push(innerTorusGeo);
+  animItems.push({ spinMesh: ringPivotB, spinSpeed: -0.34 });
+
+  // Twin solar array wings
+  const wingGeo = new THREE.BoxGeometry(44, 0.7, 11);
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Mesh(wingGeo, solarMat);
+    wing.position.set(side * 30, 18, 0);
+    wing.rotation.x = 0.24;
+    group.add(wing);
+  }
+  disposables.push(wingGeo);
+
+  // Docking beacon core at top and bottom
+  const beaconGeo = new THREE.SphereGeometry(2.6, 12, 10);
+  const topBeacon = new THREE.Mesh(beaconGeo, glowMat);
+  topBeacon.position.y = 33;
+  const botBeacon = new THREE.Mesh(beaconGeo, glowMat);
+  botBeacon.position.y = -33;
+  group.add(topBeacon, botBeacon);
+  disposables.push(beaconGeo);
+
+  group.rotation.z = 0.14;
+  parent.add(group);
+  return {
+    name: def.name,
+    position: new THREE.Vector3(...def.pos),
+    colorCss: hexToCssColor(accentHex),
+  };
+}
+
+/**
+ * Adds a Solar Comet gliding along a sweeping elliptical orbit with dual
+ * blue ion-plasma & golden dust tails dynamically oriented away from the realm star.
+ */
+function addSolarCometToSystem(
+  parent: THREE.Group,
+  sunPos: THREE.Vector3,
+  accentHex: number,
+  disposables: Array<THREE.BufferGeometry | THREE.Material>,
+  animItems: CelestialAnimItem[],
+): void {
+  const group = new THREE.Group();
+  group.name = 'SolarComet';
+
+  const nucleusGeo = new THREE.DodecahedronGeometry(4.2, 1);
+  const nucleusMat = new THREE.MeshStandardMaterial({
+    color: 0xd8f4ff,
+    emissive: 0x55d8ff,
+    emissiveIntensity: 0.9,
+    roughness: 0.7,
+    metalness: 0.1,
+  });
+  group.add(new THREE.Mesh(nucleusGeo, nucleusMat));
+
+  const comaGeo = new THREE.SphereGeometry(10.5, 16, 12);
+  const comaMat = new THREE.MeshBasicMaterial({
+    color: 0x7ef2ff,
+    transparent: true,
+    opacity: 0.34,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  group.add(new THREE.Mesh(comaGeo, comaMat));
+
+  // Ion plasma tail pointing along +Z (oriented away from sun every frame)
+  const ionGeo = new THREE.ConeGeometry(13, 185, 16, 1, true);
+  ionGeo.rotateX(-Math.PI * 0.5);
+  ionGeo.translate(0, 0, 96);
+  const ionMat = new THREE.MeshBasicMaterial({
+    color: 0x45d4ff,
+    transparent: true,
+    opacity: 0.24,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  group.add(new THREE.Mesh(ionGeo, ionMat));
+
+  // Broader warm dust tail slightly offset
+  const dustGeo = new THREE.ConeGeometry(22, 135, 16, 1, true);
+  dustGeo.rotateX(-Math.PI * 0.5);
+  dustGeo.translate(6, 2, 72);
+  const dustMat = new THREE.MeshBasicMaterial({
+    color: accentHex,
+    transparent: true,
+    opacity: 0.16,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  group.add(new THREE.Mesh(dustGeo, dustMat));
+
+  disposables.push(nucleusGeo, nucleusMat, comaGeo, comaMat, ionGeo, ionMat, dustGeo, dustMat);
+  parent.add(group);
+
+  animItems.push({
+    cometOrbit: {
+      group,
+      rx: 1520,
+      rz: 1120,
+      yAmp: 220,
+      angle: 0.85,
+      speed: 0.045,
+      sunPos: sunPos.clone(),
+    },
+  });
 }
 
 /**
@@ -1961,6 +2234,17 @@ export function createRealmSolarSystem(
     );
   }
 
+  const realmAccentHex =
+    realmId === 'helios'
+      ? 0xf5a623
+      : realmId === 'crystal'
+        ? 0x2ce6a8
+        : realmId === 'forge'
+          ? 0xff6b3d
+          : 0xd96bff;
+  const station = addOrbitalStationToSystem(group, realmId, realmAccentHex, disposables, animItems);
+  addSolarCometToSystem(group, sunPos, realmAccentHex, disposables, animItems);
+
   return {
     group,
     animItems,
@@ -1968,8 +2252,11 @@ export function createRealmSolarSystem(
     disposables,
     sunDirection: sunPos.clone().normalize(),
     planetBodies,
+    station,
   };
 }
+
+const _cometTailTarget = new THREE.Vector3();
 
 export function updateRealmSolarSystem(
   system: RealmSolarSystem,
@@ -1988,6 +2275,28 @@ export function updateRealmSolarSystem(
     }
     if (item.shaderMat && item.shaderMat.uniforms.uTime) {
       item.shaderMat.uniforms.uTime.value = elapsedTime;
+    }
+    if (item.keplerOrbit) {
+      const k = item.keplerOrbit;
+      k.angle += dt * k.angularSpeed;
+      const nx = Math.cos(k.angle) * k.radius;
+      const nz = Math.sin(k.angle) * k.radius;
+      k.group.position.set(nx, k.y, nz);
+      k.bodyInfo.position.set(nx, k.y, nz);
+      if (k.ringMat?.uniforms.uPlanetCenter) {
+        (k.ringMat.uniforms.uPlanetCenter.value as THREE.Vector3).set(nx, k.y, nz);
+      }
+    }
+    if (item.cometOrbit) {
+      const c = item.cometOrbit;
+      c.angle += dt * c.speed;
+      const cx = Math.cos(c.angle) * c.rx;
+      const cz = Math.sin(c.angle) * c.rz;
+      const cy = Math.sin(c.angle * 1.3) * c.yAmp + 110;
+      c.group.position.set(cx, cy, cz);
+      // Orient comet tails (+Z) strictly away from the realm star
+      _cometTailTarget.subVectors(c.group.position, c.sunPos).normalize().add(c.group.position);
+      c.group.lookAt(_cometTailTarget);
     }
   }
 }

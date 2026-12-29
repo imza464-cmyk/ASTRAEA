@@ -246,6 +246,10 @@ export class HudController {
   private starMapModalEl!: HTMLElement;
   private starMapController!: StarMapController;
   private starMapOpen = false;
+  private navMarkerEl!: HTMLElement;
+  private navMarkerArrowEl!: HTMLElement;
+  private navMarkerLabelEl!: HTMLElement;
+  private navMarkerDistEl!: HTMLElement;
   private bossFillEl!: HTMLElement;
   private bossHpTextEl!: HTMLElement;
   private photoBarEl!: HTMLElement;
@@ -546,7 +550,14 @@ export class HudController {
 
         <div class="hud-radar-wrap">
           <canvas class="hud-radar-canvas" width="112" height="112" data-radar="true" aria-label="Galaksi Radarı"></canvas>
-          <span class="hud-radar-caption">GALAKSİ RADARI</span>
+          <button type="button" class="hud-radar-caption hud-radar-btn" data-open-starmap-radar="true" tabindex="-1">HARİTA [TAB]</button>
+        </div>
+
+        <div class="nav-waypoint-marker hidden" data-nav-marker="true" aria-hidden="true">
+          <span class="nav-marker-arrow" data-nav-marker-arrow="true">▲</span>
+          <div class="nav-marker-diamond"></div>
+          <span class="nav-marker-label" data-nav-marker-label="true">HEDEF</span>
+          <span class="nav-marker-dist" data-nav-marker-dist="true">0m</span>
         </div>
 
         <div class="damage-vignette" data-damage-vignette="true" aria-hidden="true"></div>
@@ -983,6 +994,13 @@ export class HudController {
     this.abilityRollEl = this.root.querySelector('[data-ability-roll]')!;
     this.abilityOverdriveEl = this.root.querySelector('[data-ability-overdrive]')!;
     this.starMapModalEl = this.root.querySelector('[data-modal-starmap]')!;
+    this.navMarkerEl = this.root.querySelector('[data-nav-marker]')!;
+    this.navMarkerArrowEl = this.root.querySelector('[data-nav-marker-arrow]')!;
+    this.navMarkerLabelEl = this.root.querySelector('[data-nav-marker-label]')!;
+    this.navMarkerDistEl = this.root.querySelector('[data-nav-marker-dist]')!;
+    this.root.querySelector('[data-open-starmap-radar]')?.addEventListener('click', () => {
+      this.callbacks.onOpenStarMap?.();
+    });
     const starMapCanvas = this.root.querySelector<HTMLCanvasElement>('[data-starmap-canvas]')!;
     const starMapInfo = this.root.querySelector<HTMLElement>('[data-starmap-info]')!;
     this.starMapController = new StarMapController(starMapCanvas, starMapInfo, (node) => {
@@ -2262,6 +2280,31 @@ export class HudController {
 
   updateStarMap(snapshot: StarMapSnapshot): void {
     this.starMapController.updateSnapshot(snapshot);
+  }
+
+  syncNavMarker(
+    marker: {
+      x: number;
+      y: number;
+      label: string;
+      distMeters: number;
+      offscreen: boolean;
+      angleDeg: number;
+    } | null,
+  ): void {
+    if (!marker) {
+      this.navMarkerEl.classList.add('hidden');
+      return;
+    }
+    this.navMarkerEl.classList.remove('hidden');
+    this.navMarkerEl.classList.toggle('offscreen', marker.offscreen);
+    this.navMarkerEl.style.transform = `translate3d(${marker.x.toFixed(1)}px, ${marker.y.toFixed(1)}px, 0)`;
+    this.navMarkerArrowEl.style.transform = `rotate(${marker.angleDeg.toFixed(1)}deg)`;
+    this.navMarkerLabelEl.textContent = marker.label;
+    this.navMarkerDistEl.textContent =
+      marker.distMeters >= 1000
+        ? `${(marker.distMeters / 1000).toFixed(2)} km`
+        : `${Math.round(marker.distMeters)} m`;
   }
 
   closeActiveOverlay(): boolean {
