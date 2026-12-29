@@ -2260,57 +2260,79 @@ export function createRealmSolarSystem(
     sunPos = new THREE.Vector3(950, 260, -1850);
     const sunColor = 0xb8f6ff;
 
-    // Monumental Gargantua Black Hole (pitch-black Event Horizon + Accretion Disk + Photon Ring)
+    // Monumental Interstellar-style Gargantua Black Hole (Event Horizon + GLSL Accretion Disk + Lensing Halo)
     const bhGroup = new THREE.Group();
     bhGroup.position.copy(sunPos);
 
-    const horizonGeo = new THREE.SphereGeometry(135, 48, 36);
+    const horizonGeo = new THREE.SphereGeometry(142, 56, 40);
     const horizonMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
     bhGroup.add(new THREE.Mesh(horizonGeo, horizonMat));
 
-    const photonGeo = new THREE.TorusGeometry(144, 5.5, 16, 72);
-    const photonMat = new THREE.MeshBasicMaterial({
-      color: 0xffd28a,
+    const accretionShader = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vPos;
+        void main() {
+          vPos = position.xy;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vPos;
+        void main() {
+          float r = length(vPos);
+          float t = clamp((r - 152.0) / 420.0, 0.0, 1.0);
+          float ang = atan(vPos.y, vPos.x);
+          float swirl1 = 0.5 + 0.5 * sin(ang * 5.0 - uTime * 1.45 + log(max(r, 1.0)) * 11.0);
+          float swirl2 = 0.5 + 0.5 * sin(ang * 11.0 - uTime * 2.3 - r * 0.035);
+          float bands = smoothstep(0.15, 0.92, swirl1 * 0.65 + swirl2 * 0.35);
+          float doppler = 0.72 + 0.45 * cos(ang + 0.6);
+          float innerEdge = smoothstep(0.0, 0.07, t);
+          float outerFade = pow(max(0.0, 1.0 - t), 1.85);
+          vec3 innerCol = vec3(1.0, 0.96, 0.86);
+          vec3 midCol = vec3(1.0, 0.46, 0.14);
+          vec3 outerCol = vec3(0.16, 0.78, 0.95);
+          vec3 col = mix(innerCol, midCol, smoothstep(0.0, 0.42, t));
+          col = mix(col, outerCol, smoothstep(0.48, 0.96, t));
+          float alpha = innerEdge * outerFade * (0.38 + 0.62 * bands) * 0.82;
+          gl_FragColor = vec4(col * doppler * (1.05 - t * 0.35), clamp(alpha, 0.0, 0.9));
+        }
+      `,
+    });
+
+    const diskGeo = new THREE.RingGeometry(152, 572, 128, 1);
+    const diskMesh = new THREE.Mesh(diskGeo, accretionShader);
+    diskMesh.rotation.x = Math.PI * 0.42;
+    diskMesh.rotation.y = 0.2;
+    bhGroup.add(diskMesh);
+
+    // Gravitational lensing warped upper/lower light arch wrapping the event horizon
+    const lensGeo = new THREE.RingGeometry(144, 245, 96, 1);
+    const lensMesh = new THREE.Mesh(lensGeo, accretionShader);
+    lensMesh.rotation.y = 0.2;
+    bhGroup.add(lensMesh);
+
+    const photonGeo = new THREE.TorusGeometry(146, 3.8, 16, 80);
+    const photonMat = new THREE.MeshBasicMaterial({
+      color: 0xffe4b0,
+      transparent: true,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const photonRing = new THREE.Mesh(photonGeo, photonMat);
     bhGroup.add(photonRing);
 
-    const diskGeo = new THREE.RingGeometry(155, 460, 96, 1);
-    const diskMat = new THREE.MeshBasicMaterial({
-      color: 0xff7b36,
-      transparent: true,
-      opacity: 0.52,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const diskMesh = new THREE.Mesh(diskGeo, diskMat);
-    diskMesh.rotation.x = Math.PI * 0.42;
-    diskMesh.rotation.y = 0.24;
-    bhGroup.add(diskMesh);
-
-    const outerDiskGeo = new THREE.RingGeometry(240, 560, 96, 1);
-    const outerDiskMat = new THREE.MeshBasicMaterial({
-      color: 0x00f5d4,
-      transparent: true,
-      opacity: 0.24,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerDisk = new THREE.Mesh(outerDiskGeo, outerDiskMat);
-    outerDisk.rotation.x = Math.PI * 0.42;
-    outerDisk.rotation.y = 0.24;
-    bhGroup.add(outerDisk);
-
     group.add(bhGroup);
-    disposables.push(horizonGeo, horizonMat, photonGeo, photonMat, diskGeo, diskMat, outerDiskGeo, outerDiskMat);
-    animItems.push({ spinMesh: diskMesh, spinSpeed: 0.14 });
-    animItems.push({ spinMesh: outerDisk, spinSpeed: -0.09 });
+    disposables.push(horizonGeo, horizonMat, diskGeo, lensGeo, accretionShader, photonGeo, photonMat);
+    animItems.push({ shaderMat: accretionShader });
 
     // 1. EDEN-X CENNETİ — Lush Alien Habitable World with Aurora & Cities
     addPlanetToSystem(

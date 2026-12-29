@@ -2944,6 +2944,27 @@ body[data-photo='on'] .achievement-toast {
   transition: opacity 45ms ease-in;
 }
 
+.env-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 18;
+  opacity: 0;
+  transition: opacity 420ms ease;
+}
+.env-vignette[data-env-mode='heat'] {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(255, 86, 32, 0.34) 100%);
+}
+.env-vignette[data-env-mode='cryo'] {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(110, 224, 255, 0.32) 100%);
+}
+.env-vignette[data-env-mode='biosphere'] {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, transparent 64%, rgba(44, 230, 168, 0.22) 100%);
+}
+
 .target-lock-hud {
   position: fixed;
   top: 78px;

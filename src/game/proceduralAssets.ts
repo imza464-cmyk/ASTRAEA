@@ -3234,3 +3234,160 @@ export function createCockpitInterior(hullBump: THREE.CanvasTexture): CockpitInt
     mfdGlowMat,
   };
 }
+
+/**
+ * Distinct extraterrestrial bio-crystalline Andromeda galaxy enemy vessels
+ * (3-fold radial obsidian blades + magenta/cyan singularity core) so crossing
+ * the Wormhole introduces visibly alien adversaries.
+ */
+export function createAlienEnemyMesh(
+  archetype: EnemyArchetype,
+  hullBump: THREE.CanvasTexture,
+): EnemyMeshRig {
+  const group = new THREE.Group();
+  group.name = `AndromedaAlien_${archetype}`;
+  const spinParts: THREE.Object3D[] = [];
+  const hitFlashMaterials: THREE.MeshStandardMaterial[] = [];
+  const baseEmissiveColors: number[] = [];
+
+  const scale = archetype === 'dreadnought' ? 1.55 : archetype === 'orbiter' ? 1.18 : 0.96;
+  const accentHex = archetype === 'dreadnought' ? 0xff3df0 : archetype === 'orbiter' ? 0x00f5d4 : 0x8d5bff;
+
+  const obsidianMat = new THREE.MeshStandardMaterial({
+    color: 0x161224,
+    bumpMap: hullBump,
+    bumpScale: 0.04,
+    roughness: 0.28,
+    metalness: 0.88,
+    emissive: 0x090516,
+  });
+  const bioGlowMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.4,
+    roughness: 0.18,
+    metalness: 0.4,
+  });
+  hitFlashMaterials.push(obsidianMat, bioGlowMat);
+  baseEmissiveColors.push(0x090516, accentHex);
+
+  // Singularity crystal core
+  const coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(1.05 * scale, 0), bioGlowMat);
+  group.add(coreMesh);
+  spinParts.push(coreMesh);
+
+  // 3-fold curved alien scythe wings
+  const wingRing = new THREE.Group();
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const blade = new THREE.Mesh(
+      new THREE.ConeGeometry(0.45 * scale, 3.2 * scale, 5),
+      obsidianMat,
+    );
+    blade.position.set(Math.cos(a) * 1.9 * scale, Math.sin(a) * 1.9 * scale, 0.2);
+    blade.rotation.z = a - Math.PI * 0.5;
+    blade.rotation.x = 0.25;
+    wingRing.add(blade);
+
+    const vein = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12 * scale, 2.2 * scale, 0.14 * scale),
+      bioGlowMat,
+    );
+    vein.position.set(Math.cos(a) * 1.7 * scale, Math.sin(a) * 1.7 * scale, 0.35);
+    vein.rotation.z = a - Math.PI * 0.5;
+    wingRing.add(vein);
+  }
+  group.add(wingRing);
+  spinParts.push(wingRing);
+
+  // Counter-rotating alien halo
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(2.3 * scale, 0.12 * scale, 8, 24),
+    bioGlowMat,
+  );
+  group.add(halo);
+  spinParts.push(halo);
+
+  const telegraphMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1.4 * scale, 14, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0xff4df0,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  telegraphMesh.position.z = 1.2 * scale;
+  group.add(telegraphMesh);
+
+  return {
+    group,
+    coreMesh,
+    spinParts,
+    telegraphMesh,
+    hitFlashMaterials,
+    baseEmissiveColors,
+  };
+}
+
+export interface WormholeJumpTunnelRig {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+}
+
+/**
+ * Full-wrap 3D Einstein-Rosen Wormhole hyper-tunnel cylinder attached to the
+ * camera during intergalactic jumps so players physically fly through a swirling
+ * spacetime vortex instead of an instant cut.
+ */
+export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
+  const geo = new THREE.CylinderGeometry(8.5, 2.8, 120, 36, 1, true);
+  geo.rotateX(Math.PI * 0.5);
+  geo.translate(0, 0, -56);
+
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uColorA: { value: new THREE.Color(0x00f5d4) },
+      uColorB: { value: new THREE.Color(0xd96bff) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying vec2 vUv;
+      void main() {
+        float ang = vUv.x * 6.2831853;
+        float depth = vUv.y;
+        float spiral = 0.5 + 0.5 * sin(ang * 8.0 + depth * 22.0 - uTime * 14.0);
+        float streaks = 0.5 + 0.5 * sin(ang * 24.0 - uTime * 9.0) * sin(depth * 40.0 - uTime * 22.0);
+        float rings = smoothstep(0.65, 0.98, sin(depth * 32.0 - uTime * 18.0) * 0.5 + 0.5);
+        vec3 col = mix(uColorA, uColorB, spiral);
+        col += vec3(0.95, 0.98, 1.0) * (rings * 0.65 + streaks * 0.35);
+        float edgeFade = smoothstep(0.0, 0.14, depth) * smoothstep(1.0, 0.78, depth);
+        float alpha = edgeFade * (0.42 + 0.58 * spiral) * uOpacity;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  mesh.name = 'WormholeJumpTunnel';
+  return { mesh, material };
+}

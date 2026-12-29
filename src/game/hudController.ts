@@ -236,6 +236,7 @@ export class HudController {
   private bossPhaseEl!: HTMLElement;
   private damageVignetteEl!: HTMLElement;
   private damageVignetteTimer: number | null = null;
+  private envVignetteEl!: HTMLElement;
   private targetLockEl!: HTMLElement;
   private targetLockNameEl!: HTMLElement;
   private targetLockDistEl!: HTMLElement;
@@ -564,6 +565,7 @@ export class HudController {
         </div>
 
         <div class="damage-vignette" data-damage-vignette="true" aria-hidden="true"></div>
+        <div class="env-vignette" data-env-vignette="true" aria-hidden="true"></div>
 
         <div class="target-lock-hud hidden" data-target-lock-hud="true" aria-hidden="true">
           <div class="target-lock-head">
@@ -987,6 +989,7 @@ export class HudController {
     this.bossNameEl = this.root.querySelector('[data-boss-name]')!;
     this.bossPhaseEl = this.root.querySelector('[data-boss-phase]')!;
     this.damageVignetteEl = this.root.querySelector('[data-damage-vignette]')!;
+    this.envVignetteEl = this.root.querySelector('[data-env-vignette]')!;
     this.targetLockEl = this.root.querySelector('[data-target-lock-hud]')!;
     this.targetLockNameEl = this.root.querySelector('[data-target-lock-name]')!;
     this.targetLockDistEl = this.root.querySelector('[data-target-lock-dist]')!;
@@ -2421,6 +2424,10 @@ export class HudController {
     this.damageVignetteTimer = window.setTimeout(() => {
       this.damageVignetteEl.classList.remove('active');
     }, 340);
+  }
+
+  syncEnvironmentVignette(mode: 'none' | 'heat' | 'cryo' | 'biosphere'): void {
+    this.envVignetteEl.dataset.envMode = mode;
   }
 
   syncTargetLock(

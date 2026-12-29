@@ -54,6 +54,7 @@ import {
 } from './celestialSystems';
 import {
   applyShipSkin,
+  createAlienEnemyMesh,
   createAsteroidBumpTexture,
   createAsteroidField,
   createAstralWispRig,
@@ -76,6 +77,7 @@ import {
   createWarpGateMonument,
   createWarpSpeedLines,
   createVolumetricNebulaField,
+  createWormholeJumpTunnel,
   disposeVolumetricNebulaField,
   updatePortalSignSprite,
   updateVolumetricNebulaField,
@@ -91,6 +93,7 @@ import {
   type VolumetricNebulaFieldRig,
   type WarpGateRig,
   type WarpSpeedLinesRig,
+  type WormholeJumpTunnelRig,
 } from './proceduralAssets';
 import {
   EMP_BLAST_RADIUS,
@@ -400,6 +403,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
   private asteroidMesh: THREE.InstancedMesh | null = null;
   private crystalMesh: THREE.InstancedMesh | null = null;
   private asteroidColliders: AsteroidCollider[] = [];
+  private asteroidFieldCount = 0;
+  private asteroidHp: number[] = [];
+  private wormholeJumpTunnel!: WormholeJumpTunnelRig;
+  private wormholeJumpTimer = 0;
   private readonly realmPortals: RealmPortalEntity[] = [];
 
   private hullBumpTex!: THREE.CanvasTexture;
@@ -594,6 +601,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
     this.cockpitRig = createCockpitInterior(this.hullBumpTex);
     this.runtime.camera.add(this.cockpitRig.group);
+    this.wormholeJumpTunnel = createWormholeJumpTunnel();
+    this.runtime.camera.add(this.wormholeJumpTunnel.mesh);
     if (!this.runtime.camera.parent) {
       scene.add(this.runtime.camera);
     }
@@ -1585,6 +1594,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
       planetAvoids,
     );
     this.asteroidMesh = field.mesh;
+    this.asteroidFieldCount = field.colliders.length;
+    this.asteroidHp = field.colliders.map(() => 2);
     this.asteroidColliders = [...field.colliders];
     this.add(this.asteroidMesh);
 
@@ -1625,7 +1636,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
     forcedArchetype?: EnemyArchetype,
   ): void {
     const archetype = forcedArchetype ?? pickArchetypeForRealm(realm, Math.random());
-    const rig = createEnemyMesh(archetype, this.hullBumpTex);
+    const rig =
+      realm === 'andromeda'
+        ? createAlienEnemyMesh(archetype, this.hullBumpTex)
+        : createEnemyMesh(archetype, this.hullBumpTex);
     rig.group.position.set(x, y, z);
     this.add(rig.group);
 
@@ -1812,7 +1826,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.hud.syncCombatAbilities(true, this.combatAbilities);
     }
     this.updateShockwaves(dt);
-    this.updateWarpLinesVisual(dt, boostActive);
+    this.updateWarpLinesVisual(dt, boostActive || this.wormholeJumpTimer > 0);
+    this.updateWormholeJumpTunnel(dt);
     this.updateProjectedNavMarker();
     updateVolumetricNebulaField(this.volumetricNebula, this.shipPos, dt);
 
@@ -2177,11 +2192,20 @@ export class SpaceAdventureScript extends THREE.Object3D {
       progress: number;
     } | null = null;
     let nearestOrbitRemaining = Infinity;
+    let activeEnvMode: 'none' | 'heat' | 'cryo' | 'biosphere' = 'none';
 
     if (activeSolar) {
       const pulse = 0.5 + 0.5 * Math.sin(this.elapsedClock * 3.1);
       for (const planet of activeSolar.planetBodies) {
         const dPlanet = this.shipPos.distanceTo(planet.position);
+        if (dPlanet < planet.radius + 175) {
+          if (planet.kind === 'magma') activeEnvMode = 'heat';
+          else if (planet.kind === 'ice') activeEnvMode = 'cryo';
+          else if (planet.kind === 'terran') {
+            activeEnvMode = 'biosphere';
+            this.state = { ...this.state, boost: Math.min(100, this.state.boost + dt * 16) };
+          }
+        }
         const skimRadius = planet.radius + 22;
         if (dPlanet < skimRadius) {
           _v2.subVectors(this.shipPos, planet.position);
@@ -2220,6 +2244,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
         }
       }
     }
+    this.hud.syncEnvironmentVignette(activeEnvMode);
     this.hud.updateOrbitApproach(nearestOrbitGuide);
 
     // Asteroid & crystal spire collision (gentle shield bounce in Explore mode, damage in Combat mode)
@@ -2534,6 +2559,21 @@ export class SpaceAdventureScript extends THREE.Object3D {
         this.shockwaves.splice(i, 1);
       }
     }
+  }
+
+  private updateWormholeJumpTunnel(dt: number): void {
+    if (this.wormholeJumpTimer <= 0) {
+      if (this.wormholeJumpTunnel.mesh.visible) {
+        this.wormholeJumpTunnel.mesh.visible = false;
+      }
+      return;
+    }
+    this.wormholeJumpTimer = Math.max(0, this.wormholeJumpTimer - dt);
+    this.wormholeJumpTunnel.mesh.visible = true;
+    this.wormholeJumpTunnel.material.uniforms.uTime.value = this.elapsedClock;
+    const fade = Math.min(1, this.wormholeJumpTimer / 0.65);
+    this.wormholeJumpTunnel.material.uniforms.uOpacity.value = fade * 0.88;
+    this.wormholeJumpTunnel.mesh.rotation.z += dt * 2.4;
   }
 
   private updateWarpLinesVisual(dt: number, boostActive: boolean): void {
@@ -3300,10 +3340,38 @@ export class SpaceAdventureScript extends THREE.Object3D {
       let expired = p.life <= 0;
 
       if (!expired) {
-        for (const ast of this.asteroidColliders) {
+        for (let aIdx = 0; aIdx < this.asteroidColliders.length; aIdx++) {
+          const ast = this.asteroidColliders[aIdx];
+          if (ast.radius <= 0) continue;
           if (spheresOverlap(p.mesh.position, p.radius, ast.position, ast.radius)) {
-            this.particles.emitBurst(p.mesh.position, 5, 0x99aabb, 2, 8, 0.25, 0.25);
             expired = true;
+            if (p.fromPlayer && aIdx < this.asteroidFieldCount && this.asteroidMesh) {
+              this.asteroidHp[aIdx] = (this.asteroidHp[aIdx] ?? 2) - p.damage;
+              if (this.asteroidHp[aIdx] <= 0) {
+                ast.radius = 0;
+                const hideMat = new THREE.Matrix4().makeScale(0, 0, 0);
+                this.asteroidMesh.setMatrixAt(aIdx, hideMat);
+                this.asteroidMesh.instanceMatrix.needsUpdate = true;
+                this.spawnShockwave(ast.position, 0xffaa44, 10, 0.38);
+                this.particles.emitBurst(ast.position, 22, 0xffb85c, 5, 22, 0.58, 0.48);
+                this.sound.playEnemyExplosion(false);
+                this.state = {
+                  ...this.state,
+                  score: this.state.score + 150,
+                  bestScore: Math.max(this.state.bestScore, this.state.score + 150),
+                };
+                this.profile = {
+                  ...this.profile,
+                  hangar: awardCredits(this.profile.hangar, 45),
+                };
+                this.hud.showBanner('☄ METEOR PARÇALANDI · +150 SKOR · +45 KREDİ', 1800);
+              } else {
+                this.particles.emitBurst(p.mesh.position, 8, 0xffc470, 3, 10, 0.3, 0.25);
+                this.sound.playEnemyHit();
+              }
+            } else {
+              this.particles.emitBurst(p.mesh.position, 5, 0x99aabb, 2, 8, 0.25, 0.25);
+            }
             break;
           }
         }
@@ -3456,6 +3524,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
       const destCfg = getRealmConfig(portal.targetRealm);
       if (portal.targetRealm === 'andromeda') {
+        this.wormholeJumpTimer = 1.75;
+        this.wormholeJumpTunnel.mesh.visible = true;
         this.spawnShockwave(this.shipPos, 0x00f5d4, 52, 0.85);
         this.hud.showBanner(
           `◈ SOLUCAN DELİĞİ AŞILDI · BİLİNMEYEN GALAKSİ: ${destCfg.name} (GARGANTUA TEKİLLİĞİ)`,
@@ -3464,6 +3534,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
         this.sound.speak(
           'Uyarı Kaptan. Samanyolu dışına çıktık. Bilinmeyen Andromeda Yarığı ve dev kara delik tespit edildi.',
         );
+      } else if (portal.label.includes('SOLUCAN')) {
+        this.wormholeJumpTimer = 1.5;
+        this.wormholeJumpTunnel.mesh.visible = true;
+        this.hud.showBanner(`◈ SOLUCAN DELİĞİNDEN SAMANYOLU'NA DÖNÜLDÜ: ${destCfg.name}`, 3200);
       } else if (warp.firstDiscovery) {
         this.hud.showBanner(
           `YENİ DİYAR KEŞFEDİLDİ: ${destCfg.name} (+${warp.bonusPoints} · +1 KALKAN)`,
