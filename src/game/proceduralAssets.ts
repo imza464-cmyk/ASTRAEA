@@ -1608,7 +1608,30 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
     group.add(emitter);
   }
 
-  // 9. Energy deflector shield ellipsoid
+  // 9. Wingtip navigation strobes (red port / emerald starboard) & forward sensor canards
+  const portLight = new THREE.Mesh(
+    new THREE.SphereGeometry(0.085, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff3b5c }),
+  );
+  portLight.position.set(-3.45, 0.04, 1.02);
+  group.add(portLight);
+
+  const starboardLight = new THREE.Mesh(
+    new THREE.SphereGeometry(0.085, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0x2ce6a8 }),
+  );
+  starboardLight.position.set(3.45, 0.04, 1.02);
+  group.add(starboardLight);
+
+  for (const side of [-1, 1]) {
+    const canard = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.055, 0.36), alloyArmorMat);
+    canard.position.set(side * 0.82, -0.05, -2.05);
+    canard.rotation.y = side * -0.35;
+    canard.rotation.z = side * 0.08;
+    group.add(canard);
+  }
+
+  // 10. Energy deflector shield ellipsoid
   const shieldShell = new THREE.Mesh(
     new THREE.SphereGeometry(3.85, 24, 18),
     new THREE.MeshBasicMaterial({
@@ -2958,4 +2981,220 @@ export function updateVolumetricNebulaField(
 export function disposeVolumetricNebulaField(rig: VolumetricNebulaFieldRig): void {
   for (const m of rig.materials) m.dispose();
   for (const t of rig.textures) t.dispose();
+}
+
+export interface CockpitInteriorRig {
+  group: THREE.Group;
+  flightStickPivot: THREE.Group;
+  throttlePivot: THREE.Group;
+  horizonBar: THREE.Mesh;
+  boostBarFill: THREE.Mesh;
+  hullBarFill: THREE.Mesh;
+  hullBarMat: THREE.MeshBasicMaterial;
+  alertLedMat: THREE.MeshBasicMaterial;
+  mfdGlowMat: THREE.MeshBasicMaterial;
+}
+
+/**
+ * Builds an immersive first-person 3D starship cockpit interior (Star Citizen /
+ * Elite Dangerous inspired) with titanium canopy struts, sculpted dashboard,
+ * 3 holographic MFD panels, animated HOTAS flight stick & throttle lever.
+ */
+export function createCockpitInterior(hullBump: THREE.CanvasTexture): CockpitInteriorRig {
+  const group = new THREE.Group();
+  group.name = 'ASTRAEA_CockpitInterior';
+
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x182235,
+    roughness: 0.42,
+    metalness: 0.82,
+    bumpMap: hullBump,
+    bumpScale: 0.015,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x2b3b58,
+    roughness: 0.32,
+    metalness: 0.88,
+  });
+  const darkConsoleMat = new THREE.MeshStandardMaterial({
+    color: 0x0b1120,
+    roughness: 0.55,
+    metalness: 0.5,
+  });
+  const mfdGlowMat = new THREE.MeshBasicMaterial({
+    color: 0x38d9f5,
+    transparent: true,
+    opacity: 0.22,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const mfdBorderMat = new THREE.MeshBasicMaterial({
+    color: 0x5be8ff,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const alertLedMat = new THREE.MeshBasicMaterial({
+    color: 0x2ce6a8,
+  });
+
+  // 1. Main angled lower dashboard deck
+  const dashMain = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.34, 0.95), frameMat);
+  dashMain.position.set(0, -0.78, -1.25);
+  dashMain.rotation.x = 0.22;
+  group.add(dashMain);
+
+  const dashGlareShield = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.06, 0.52), trimMat);
+  dashGlareShield.position.set(0, -0.58, -1.32);
+  dashGlareShield.rotation.x = 0.14;
+  group.add(dashGlareShield);
+
+  // Side consoles (left & right)
+  for (const side of [-1, 1]) {
+    const sideDesk = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 1.35), darkConsoleMat);
+    sideDesk.position.set(side * 1.08, -0.74, -0.72);
+    sideDesk.rotation.z = side * 0.22;
+    group.add(sideDesk);
+
+    const sideAccent = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.025, 1.15), mfdBorderMat);
+    sideAccent.position.set(side * 0.89, -0.61, -0.72);
+    group.add(sideAccent);
+  }
+
+  // 2. Titanium Canopy Struts (A-pillars + upper bow arch) framing deep space
+  const strutGeo = new THREE.BoxGeometry(0.055, 1.78, 0.07);
+  for (const side of [-1, 1]) {
+    const pillar = new THREE.Mesh(strutGeo, frameMat);
+    pillar.position.set(side * 1.18, 0.16, -1.16);
+    pillar.rotation.z = side * 0.24;
+    pillar.rotation.x = -0.18;
+    group.add(pillar);
+
+    // Secondary outer wing shoulder visible through lower side glass
+    const noseShoulder = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.09, 1.8), trimMat);
+    noseShoulder.position.set(side * 1.55, -0.68, -2.55);
+    noseShoulder.rotation.y = side * 0.16;
+    group.add(noseShoulder);
+  }
+
+  const topArch = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.065, 0.08), frameMat);
+  topArch.position.set(0, 0.98, -1.02);
+  group.add(topArch);
+
+  // Subtle holographic canopy status strip on upper arch
+  const topLed = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.014, 0.02), alertLedMat);
+  topLed.position.set(0, 0.935, -1.01);
+  group.add(topLed);
+
+  // 3. Three Holographic MFD Panels (Left: Hull, Center: Horizon+Boost, Right: Systems)
+  const makeMfdFrame = (x: number, y: number, z: number, rotY: number, w: number, h: number) => {
+    const panel = new THREE.Group();
+    panel.position.set(x, y, z);
+    panel.rotation.y = rotY;
+    panel.rotation.x = -0.16;
+
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mfdGlowMat);
+    panel.add(glass);
+
+    const topEdge = new THREE.Mesh(new THREE.BoxGeometry(w, 0.01, 0.01), mfdBorderMat);
+    topEdge.position.y = h * 0.5;
+    const botEdge = new THREE.Mesh(new THREE.BoxGeometry(w, 0.01, 0.01), mfdBorderMat);
+    botEdge.position.y = -h * 0.5;
+    panel.add(topEdge, botEdge);
+    group.add(panel);
+    return panel;
+  };
+
+  // Left MFD: Hull Integrity Gauge
+  const leftMfd = makeMfdFrame(-0.66, -0.45, -1.16, 0.28, 0.44, 0.24);
+  const hullBarMat = new THREE.MeshBasicMaterial({ color: 0x38f2d4 });
+  const hullBarBg = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.34, 0.036),
+    new THREE.MeshBasicMaterial({ color: 0x102438, transparent: true, opacity: 0.7 }),
+  );
+  hullBarBg.position.set(0, -0.02, 0.005);
+  leftMfd.add(hullBarBg);
+
+  const hullBarFill = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.026), hullBarMat);
+  hullBarFill.position.set(0, -0.02, 0.01);
+  leftMfd.add(hullBarFill);
+
+  // Center MFD: Artificial Horizon + Boost Capacitor
+  const centerMfd = makeMfdFrame(0, -0.43, -1.24, 0, 0.56, 0.26);
+  const horizonBar = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.34, 0.012),
+    new THREE.MeshBasicMaterial({ color: 0x8de8ff }),
+  );
+  horizonBar.position.set(0, 0.025, 0.01);
+  centerMfd.add(horizonBar);
+
+  const boostBarFill = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.42, 0.022),
+    new THREE.MeshBasicMaterial({ color: 0xf5a623 }),
+  );
+  boostBarFill.position.set(0, -0.075, 0.01);
+  centerMfd.add(boostBarFill);
+
+  // Right MFD: Tactical Telemetry Wavebars
+  const rightMfd = makeMfdFrame(0.66, -0.45, -1.16, -0.28, 0.44, 0.24);
+  for (let i = 0; i < 4; i++) {
+    const line = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.28 - i * 0.04, 0.012),
+      new THREE.MeshBasicMaterial({
+        color: i === 0 ? 0xffa630 : 0x5be8ff,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    line.position.set(-0.02 * i, 0.055 - i * 0.038, 0.01);
+    rightMfd.add(line);
+  }
+
+  // 4. Animated Right-Hand HOTAS Flight Stick
+  const flightStickPivot = new THREE.Group();
+  flightStickPivot.position.set(0.56, -0.78, -0.78);
+  const stickBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.07, 12), darkConsoleMat);
+  flightStickPivot.add(stickBase);
+  const stickShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.034, 0.28, 10), frameMat);
+  stickShaft.position.y = 0.15;
+  flightStickPivot.add(stickShaft);
+  const stickGrip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.07), trimMat);
+  stickGrip.position.set(0, 0.29, -0.01);
+  flightStickPivot.add(stickGrip);
+  const stickTrigger = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.03, 0.02), alertLedMat);
+  stickTrigger.position.set(0, 0.32, -0.042);
+  flightStickPivot.add(stickTrigger);
+  group.add(flightStickPivot);
+
+  // 5. Animated Left-Hand Throttle Lever
+  const throttlePivot = new THREE.Group();
+  throttlePivot.position.set(-0.58, -0.78, -0.78);
+  const thrArm = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.22, 0.04), frameMat);
+  thrArm.position.y = 0.11;
+  throttlePivot.add(thrArm);
+  const thrHandle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.048, 0.075), trimMat);
+  thrHandle.position.set(0, 0.22, 0);
+  throttlePivot.add(thrHandle);
+  const thrGlow = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.02), mfdBorderMat);
+  thrGlow.position.set(0, 0.246, -0.02);
+  throttlePivot.add(thrGlow);
+  group.add(throttlePivot);
+
+  // Soft interior cockpit ambient bounce light
+  const cockpitLight = new THREE.PointLight(0x45c8ff, 0.9, 3.2, 2.0);
+  cockpitLight.position.set(0, -0.15, -0.75);
+  group.add(cockpitLight);
+
+  group.visible = false;
+  return {
+    group,
+    flightStickPivot,
+    throttlePivot,
+    horizonBar,
+    boostBarFill,
+    hullBarFill,
+    hullBarMat,
+    alertLedMat,
+    mfdGlowMat,
+  };
 }

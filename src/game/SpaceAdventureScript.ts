@@ -57,6 +57,7 @@ import {
   createAsteroidField,
   createAstralWispRig,
   createBossMesh,
+  createCockpitInterior,
   createCombatLootMesh,
   createCosmicWonderMesh,
   createCrystalSpireField,
@@ -79,6 +80,7 @@ import {
   updateVolumetricNebulaField,
   type AsteroidCollider,
   type AstralWispRig,
+  type CockpitInteriorRig,
   type CosmicWonderRig,
   type EnemyMeshRig,
   type PlayerShipRig,
@@ -416,6 +418,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
   // Exploration Mode Cosmic Scanner Pulse state
   private scannerPulse!: ScannerPulseRig;
   private warpSpeedLines!: WarpSpeedLinesRig;
+  private cockpitRig!: CockpitInteriorRig;
+  private cockpitMode = true;
   private volumetricNebula: VolumetricNebulaFieldRig | null = null;
   private combatAbilities: CombatAbilitiesState = createCombatAbilitiesState();
   private lockedEnemyId: number | null = null;
@@ -581,6 +585,12 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.warpSpeedLines = createWarpSpeedLines(this.isSoftwareGl ? 70 : 150);
     this.shipRig.group.add(this.warpSpeedLines.lines);
 
+    this.cockpitRig = createCockpitInterior(this.hullBumpTex);
+    this.runtime.camera.add(this.cockpitRig.group);
+    if (!this.runtime.camera.parent) {
+      scene.add(this.runtime.camera);
+    }
+
     // Shared projectile resources
     this.playerBoltGeo = new THREE.CylinderGeometry(0.13, 0.13, 2.8, 8);
     this.playerBoltGeo.rotateX(Math.PI / 2);
@@ -660,6 +670,7 @@ export class SpaceAdventureScript extends THREE.Object3D {
       onDownloadMissionCard: () => this.handleDownloadMissionCard(),
       onOpenStarMap: () => this.handleToggleStarMap(true),
       onSelectMapWaypoint: (node) => this.handleSelectMapWaypoint(node),
+      onToggleCockpitCamera: () => this.handleToggleCockpitCamera(),
     });
     setApiBaseUrl(this.settings.apiBaseUrl);
     this.applySettingsToSystems();
@@ -1041,6 +1052,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.hud.setHangarOpen(false);
     this.hud.setPhotoMode(this.photoModeActive);
     if (this.photoModeActive) {
+      this.cockpitRig.group.visible = false;
+      this.shipRig.group.visible = true;
       this.photoOrbitYaw = this.shipYaw + 0.65;
       this.photoOrbitPitch = 0.22;
       this.photoOrbitDist = 11.5;
@@ -1245,6 +1258,8 @@ export class SpaceAdventureScript extends THREE.Object3D {
     document.exitPointerLock?.();
     this.input.clearAll();
     this.pendingDefeat = false;
+    this.cockpitRig.group.visible = false;
+    this.shipRig.group.visible = true;
     this.hud.setCommsOpen(false);
     this.hud.hideOdysseyChoiceModal();
     this.state = returnToTitle(this.state);
@@ -1929,6 +1944,11 @@ export class SpaceAdventureScript extends THREE.Object3D {
       return;
     }
 
+    if (this.state.phase === 'playing' && this.input.consumeJustPressed('KeyK')) {
+      this.handleToggleCockpitCamera();
+      return;
+    }
+
     if (this.state.phase === 'title') {
       if (this.hud.isAnyOverlayOpen()) {
         return;
@@ -2260,9 +2280,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
 
     if (this.state.invulnTimer > 0) {
       const blink = Math.floor(this.elapsedClock * 16) % 2 === 0;
-      this.shipRig.group.visible = blink;
+      this.shipRig.group.visible = !this.isFirstPersonCockpitActive() && blink;
     } else {
-      this.shipRig.group.visible = true;
+      this.shipRig.group.visible = !this.isFirstPersonCockpitActive();
     }
   }
 
@@ -3442,14 +3462,117 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
   }
 
+  private isFirstPersonCockpitActive(): boolean {
+    return (
+      this.cockpitMode &&
+      this.state.phase === 'playing' &&
+      !this.photoModeActive &&
+      !this.pendingDefeat &&
+      !this.runtime.renderer.xr.isPresenting
+    );
+  }
+
+  private handleToggleCockpitCamera(): void {
+    this.cockpitMode = !this.cockpitMode;
+    this.hud.syncCockpitCameraLabel(this.cockpitMode);
+    this.hud.showBanner(
+      this.cockpitMode
+        ? '◈ KOKPİT KAMERASI (1. ŞAHIS) · [K] Dış Kamera'
+        : '◈ DIŞ KAMERA (3. ŞAHIS) · [K] Kokpit İçi',
+      2200,
+    );
+  }
+
   private updateChaseCamera(dt: number, boostActive: boolean): void {
     const camera = this.runtime.camera;
-    if (this.runtime.renderer.xr.isPresenting) return;
+    if (this.runtime.renderer.xr.isPresenting) {
+      this.cockpitRig.group.visible = false;
+      return;
+    }
 
-    const targetFov = boostActive ? Math.min(92, this.settings.fov + 18) : this.settings.fov;
+    const firstPerson = this.isFirstPersonCockpitActive();
+    this.cockpitRig.group.visible = firstPerson;
+
+    const targetFov = boostActive
+      ? Math.min(92, this.settings.fov + (firstPerson ? 14 : 18))
+      : this.settings.fov + (firstPerson ? 4 : 0);
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 6.2, dt);
       camera.updateProjectionMatrix();
+    }
+
+    if (firstPerson) {
+      const barrelRollAngle =
+        this.combatAbilities.rollActiveTimer > 0
+          ? (1 - this.combatAbilities.rollActiveTimer / this.combatAbilities.rollDuration) *
+            Math.PI *
+            2 *
+            this.combatAbilities.rollDir
+          : 0;
+      _euler.set(
+        this.shipPitch + this.shipVisualPitch * 0.65,
+        this.shipYaw,
+        this.shipVisualRoll * 0.52 + barrelRollAngle,
+        'YXZ',
+      );
+      _quat.setFromEuler(_euler);
+
+      // Position camera directly inside pilot cockpit seat
+      _camDesiredPos.set(0, 0.42, -0.45).applyQuaternion(_quat).add(this.shipPos);
+      camera.position.copy(_camDesiredPos);
+      camera.quaternion.copy(_quat);
+
+      // Animate 3D cockpit gauges, HOTAS stick, throttle & subtle G-force inertia
+      const speedRatio = Math.min(1.4, this.shipVel.length() / 32);
+      this.cockpitRig.flightStickPivot.rotation.z = THREE.MathUtils.damp(
+        this.cockpitRig.flightStickPivot.rotation.z,
+        this.shipVisualRoll * 0.55,
+        12,
+        dt,
+      );
+      this.cockpitRig.flightStickPivot.rotation.x = THREE.MathUtils.damp(
+        this.cockpitRig.flightStickPivot.rotation.x,
+        -this.shipVisualPitch * 1.15,
+        12,
+        dt,
+      );
+      this.cockpitRig.throttlePivot.rotation.x = THREE.MathUtils.damp(
+        this.cockpitRig.throttlePivot.rotation.x,
+        -(boostActive ? 0.55 : speedRatio * 0.34),
+        9,
+        dt,
+      );
+      this.cockpitRig.horizonBar.rotation.z = -this.shipVisualRoll * 0.85;
+      this.cockpitRig.boostBarFill.scale.x = Math.max(0.02, this.state.boost / 100);
+      const hpRatio = Math.max(0.02, this.state.hp / Math.max(1, this.state.maxHp));
+      this.cockpitRig.hullBarFill.scale.x = hpRatio;
+      this.cockpitRig.hullBarMat.color.setHex(
+        hpRatio <= 0.35 ? 0xff4d6d : hpRatio <= 0.65 ? 0xf5a623 : 0x38f2d4,
+      );
+      const isAlert = this.shieldFlashTimer > 0 || hpRatio <= 0.35;
+      this.cockpitRig.alertLedMat.color.setHex(
+        isAlert
+          ? 0xff3b5c
+          : this.combatAbilities.overdriveTimer > 0
+            ? 0xffcf40
+            : 0x2ce6a8,
+      );
+      // Gentle G-force cockpit recoil during boost / trauma
+      this.cockpitRig.group.position.z = THREE.MathUtils.damp(
+        this.cockpitRig.group.position.z,
+        boostActive ? 0.045 : 0,
+        8,
+        dt,
+      );
+      this.cockpitRig.group.position.y = Math.sin(this.elapsedClock * 3.2) * 0.004;
+
+      if (this.cameraTrauma > 0.005) {
+        const shake = this.cameraTrauma * this.cameraTrauma;
+        camera.position.x += (Math.random() - 0.5) * shake * 0.45;
+        camera.position.y += (Math.random() - 0.5) * shake * 0.45;
+        camera.rotation.z += (Math.random() - 0.5) * shake * 0.04;
+      }
+      return;
     }
 
     _euler.set(this.shipPitch * 0.75, this.shipYaw, 0, 'YXZ');

@@ -82,6 +82,7 @@ export interface HudCallbacks {
   onDownloadMissionCard?: () => void;
   onOpenStarMap?: () => void;
   onSelectMapWaypoint?: (node: StarMapNode | null) => void;
+  onToggleCockpitCamera?: () => void;
 }
 
 export interface RadarBlip {
@@ -486,6 +487,7 @@ export class HudController {
 
           <div class="hud-menu-popover hidden" data-hud-menu-popover="true" role="menu" aria-label="Gemi Sistemleri Menüsü">
             <button type="button" class="hud-menu-item" data-btn-starmap="true" role="menuitem" tabindex="-1">${ICON_GLOBE}<span>3B Yıldız Haritası</span><em>Tab</em></button>
+            <button type="button" class="hud-menu-item" data-btn-cockpit="true" role="menuitem" tabindex="-1">${ICON_CAMERA}<span data-cockpit-label="true">Kamera: Kokpit İçi</span><em>K</em></button>
             <button type="button" class="hud-menu-item" data-btn-hangar="true" role="menuitem" tabindex="-1">${ICON_HANGAR}<span>ASTRAEA Hangarı</span></button>
             <button type="button" class="hud-menu-item" data-btn-network="true" role="menuitem" tabindex="-1">${ICON_GLOBE}<span>Galaktik Ağ &amp; Skor</span></button>
             <button type="button" class="hud-menu-item" data-btn-codex="true" role="menuitem" tabindex="-1">${ICON_CODEX}<span>Galaktik Kodeks</span></button>
@@ -1010,6 +1012,10 @@ export class HudController {
     this.root.querySelector('[data-btn-starmap]')?.addEventListener('click', () => {
       this.setHudMenuOpen(false);
       this.callbacks.onOpenStarMap?.();
+    });
+    this.root.querySelector('[data-btn-cockpit]')?.addEventListener('click', () => {
+      this.setHudMenuOpen(false);
+      this.callbacks.onToggleCockpitCamera?.();
     });
     this.root.querySelectorAll('[data-close-starmap]').forEach((el) => {
       el.addEventListener('click', () => this.setStarMapOpen(false));
@@ -2281,6 +2287,13 @@ export class HudController {
 
   updateStarMap(snapshot: StarMapSnapshot): void {
     this.starMapController.updateSnapshot(snapshot);
+  }
+
+  syncCockpitCameraLabel(cockpitActive: boolean): void {
+    const el = this.root.querySelector('[data-cockpit-label]');
+    if (el) {
+      el.textContent = cockpitActive ? 'Kamera: Kokpit İçi' : 'Kamera: Dış Kamera';
+    }
   }
 
   syncNavMarker(
