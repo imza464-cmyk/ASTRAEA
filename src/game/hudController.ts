@@ -35,6 +35,7 @@ import {
   type StarMapSnapshot,
 } from './starMapView';
 import { formatAstronomicalDistance } from './floatingOrigin';
+import type { SurvivalState } from './survivalSystem';
 
 import {
   getOdysseyBranchDef,
@@ -237,6 +238,10 @@ export class HudController {
   private damageVignetteEl!: HTMLElement;
   private damageVignetteTimer: number | null = null;
   private envVignetteEl!: HTMLElement;
+  private canopyCrackEl!: HTMLElement;
+  private survivalHudEl!: HTMLElement;
+  private survivalTextEl!: HTMLElement;
+  private survivalSubEl!: HTMLElement;
   private targetLockEl!: HTMLElement;
   private targetLockNameEl!: HTMLElement;
   private targetLockDistEl!: HTMLElement;
@@ -566,6 +571,18 @@ export class HudController {
 
         <div class="damage-vignette" data-damage-vignette="true" aria-hidden="true"></div>
         <div class="env-vignette" data-env-vignette="true" aria-hidden="true"></div>
+        <div class="canopy-crack-overlay hidden" data-canopy-crack="true" aria-hidden="true">
+          <svg viewBox="0 0 1200 700" preserveAspectRatio="none">
+            <g stroke="rgba(195,235,255,0.52)" stroke-width="1.6" fill="none">
+              <path d="M1200 0 L1085 92 L1010 135 L965 198 M1085 92 L1132 184 L1080 250 M1010 135 L920 112" />
+              <path d="M0 700 L118 612 L195 574 L240 505 M118 612 L74 520 L132 455" />
+            </g>
+          </svg>
+        </div>
+        <div class="survival-crisis-hud hidden" data-survival-hud="true" role="alert">
+          <strong data-survival-text="true">⚠ GÖVDE PARÇALANDI · HAYATTA KALMA</strong>
+          <span data-survival-sub="true">SOS Gemi Enkazlarından Onarım Parçası Topla (0/3)</span>
+        </div>
 
         <div class="target-lock-hud hidden" data-target-lock-hud="true" aria-hidden="true">
           <div class="target-lock-head">
@@ -990,6 +1007,10 @@ export class HudController {
     this.bossPhaseEl = this.root.querySelector('[data-boss-phase]')!;
     this.damageVignetteEl = this.root.querySelector('[data-damage-vignette]')!;
     this.envVignetteEl = this.root.querySelector('[data-env-vignette]')!;
+    this.canopyCrackEl = this.root.querySelector('[data-canopy-crack]')!;
+    this.survivalHudEl = this.root.querySelector('[data-survival-hud]')!;
+    this.survivalTextEl = this.root.querySelector('[data-survival-text]')!;
+    this.survivalSubEl = this.root.querySelector('[data-survival-sub]')!;
     this.targetLockEl = this.root.querySelector('[data-target-lock-hud]')!;
     this.targetLockNameEl = this.root.querySelector('[data-target-lock-name]')!;
     this.targetLockDistEl = this.root.querySelector('[data-target-lock-dist]')!;
@@ -2428,6 +2449,17 @@ export class HudController {
 
   syncEnvironmentVignette(mode: 'none' | 'heat' | 'cryo' | 'biosphere'): void {
     this.envVignetteEl.dataset.envMode = mode;
+  }
+
+  syncSurvivalHud(st: SurvivalState): void {
+    this.canopyCrackEl.classList.toggle('hidden', !st.hullDamaged);
+    this.survivalHudEl.classList.toggle('hidden', !st.hullDamaged);
+    if (!st.hullDamaged) return;
+    const mins = Math.floor(st.oxygenTimerSec / 60);
+    const secs = Math.floor(st.oxygenTimerSec % 60);
+    const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    this.survivalTextEl.textContent = `⚠ GÖVDE HASARLI (SEVİYE ${st.damageStage}) · YEDEK O₂ ${timeStr}`;
+    this.survivalSubEl.textContent = `Turuncu SOS Gemi Enkazlarına uç: Onarım Parçası ${st.salvageCollected}/${st.salvageRequired} (veya İstasyon)`;
   }
 
   syncTargetLock(

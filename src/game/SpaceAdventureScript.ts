@@ -70,6 +70,7 @@ import {
   createPlayerStarship,
   createPortalSignSprite,
   createScannerPulseMesh,
+  createShipWreckMesh,
   createShockwaveRingMesh,
   createSpaceDustField,
   createStarRelicMesh,
@@ -90,11 +91,20 @@ import {
   type PortalSignRig,
   type RelicMeshRig,
   type ScannerPulseRig,
+  type ShipWreckRig,
   type VolumetricNebulaFieldRig,
   type WarpGateRig,
   type WarpSpeedLinesRig,
   type WormholeJumpTunnelRig,
 } from './proceduralAssets';
+import {
+  applyWreckSalvage,
+  createInitialSurvivalState,
+  getSurvivalSpeedMultiplier,
+  tickSurvivalState,
+  triggerWormholeMalfunction,
+  type SurvivalState,
+} from './survivalSystem';
 import {
   EMP_BLAST_RADIUS,
   EMP_DAMAGE,
@@ -408,6 +418,16 @@ export class SpaceAdventureScript extends THREE.Object3D {
   private wormholeJumpTunnel!: WormholeJumpTunnelRig;
   private wormholeJumpTimer = 0;
   private wormholePhase: 'idle' | 'transit' | 'exit' = 'idle';
+  private wormholeMalfunctionPlanned = false;
+  private wormholeMalfunctionTriggered = false;
+  private survivalState: SurvivalState = createInitialSurvivalState();
+  private readonly shipWrecks: {
+    id: string;
+    name: string;
+    position: THREE.Vector3;
+    rig: ShipWreckRig;
+    salvaged: boolean;
+  }[] = [];
   private pendingWormholeJump: {
     targetRealm: RealmId;
     portalColorCss: string;
@@ -1212,6 +1232,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.wormholeJumpTimer = 0;
     this.pendingWormholeJump = null;
     this.wormholeJumpTunnel.mesh.visible = false;
+    this.survivalState = createInitialSurvivalState();
+    this.syncShipDamageVisuals();
+    this.hud.syncSurvivalHud(this.survivalState);
     this.combatAbilities = createCombatAbilitiesState();
     this.lockedEnemyId = null;
     this.hud.syncTargetLock(null);
@@ -1291,6 +1314,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.wormholeJumpTimer = 0;
     this.pendingWormholeJump = null;
     this.wormholeJumpTunnel.mesh.visible = false;
+    this.survivalState = createInitialSurvivalState();
+    this.syncShipDamageVisuals();
+    this.hud.syncSurvivalHud(this.survivalState);
     this.cockpitRig.group.visible = false;
     this.shipRig.group.visible = true;
     this.hud.setCommsOpen(false);
@@ -1393,6 +1419,10 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.remove(loot.mesh);
     }
     this.combatLoot.length = 0;
+    for (const wreck of this.shipWrecks) {
+      this.remove(wreck.rig.group);
+    }
+    this.shipWrecks.length = 0;
     this.lockedEnemyId = null;
     this.asteroidColliders = [];
     this.tokenPool.clear();
@@ -1631,6 +1661,47 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.add(this.crystalMesh);
     }
 
+    // 4b. Place explorable 3D derelict shipwrecks (SOS salvage & survival repair)
+    const wreckDefs: Record<RealmId, readonly { name: string; pos: [number, number, number] }[]> = {
+      helios: [
+        { name: 'ORİON KEŞİF ENKAZI', pos: [-165, 22, -260] },
+        { name: 'HELIOS KARGO HULK', pos: [240, -28, -420] },
+      ],
+      crystal: [
+        { name: 'PERSEUS FIRKATEYN ENKAZI', pos: [190, 26, -310] },
+        { name: 'ZÜMRÜT SONDA ENKAZI', pos: [-230, -18, -390] },
+      ],
+      forge: [
+        { name: 'DEMİRHANE MADEN ENKAZI', pos: [-185, 32, -295] },
+        { name: 'KIZIL ÖNCÜ ENKAZI', pos: [215, -24, -445] },
+      ],
+      citadel: [
+        { name: 'KADİM MUHAFIZ ENKAZI', pos: [175, 28, -330] },
+        { name: 'ASTRAL KONVOY ENKAZI', pos: [-215, -26, -420] },
+      ],
+      andromeda: [
+        { name: 'ASTRAEA-IV KAYIP ENKAZI', pos: [-110, 14, -185] },
+        { name: 'YABANCI KEŞİF GEMİSİ ENKAZI', pos: [145, -16, -240] },
+        { name: 'ORİON KAYIP FIRKATEYNİ', pos: [-210, 24, -360] },
+        { name: 'XENO KARGO HULK', pos: [255, 18, -415] },
+        { name: 'BOŞLUK SONDA ENKAZI', pos: [35, -34, -320] },
+      ],
+    };
+    const list = wreckDefs[realmId];
+    for (let i = 0; i < list.length; i++) {
+      const def = list[i];
+      const rig = createShipWreckMesh(this.hullBumpTex, cfg.index * 13 + i);
+      rig.group.position.set(...def.pos);
+      this.add(rig.group);
+      this.shipWrecks.push({
+        id: `wreck:${realmId}:${i}`,
+        name: def.name,
+        position: new THREE.Vector3(...def.pos),
+        rig,
+        salvaged: false,
+      });
+    }
+
     // 5. Spawn enemies ONLY in Combat Mode! Exploration Mode is 100% peaceful.
     if (this.state.mode === 'combat') {
       this.spawnTimer = 3.8;
@@ -1843,8 +1914,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
       this.hud.syncCombatAbilities(true, this.combatAbilities);
     }
     this.updateShockwaves(dt);
-    this.updateWarpLinesVisual(dt, boostActive || this.wormholeJumpTimer > 0);
+    this.updateWarpLinesVisual(dt, boostActive || this.wormholePhase !== 'idle');
     this.updateWormholeJumpTunnel(dt);
+    this.updateShipWrecks(dt);
     this.updateProjectedNavMarker();
     updateVolumetricNebulaField(this.volumetricNebula, this.shipPos, dt);
 
@@ -2177,9 +2249,11 @@ export class SpaceAdventureScript extends THREE.Object3D {
       1,
     );
 
-    // Interstellar cruise & hyper-drive boost speeds scaled by Odyssey & Hangar upgrades
+    // Interstellar cruise & hyper-drive boost speeds scaled by Odyssey, Hangar & Survival hull integrity
     const bonuses = computeShipBonuses(this.profile.hangar);
-    const baseSpeed = (boostActive ? 185 : 64) * this.odyssey.speedMult * bonuses.speedMult;
+    const survivalMult = getSurvivalSpeedMultiplier(this.survivalState);
+    const baseSpeed =
+      (boostActive ? 185 : 64) * this.odyssey.speedMult * bonuses.speedMult * survivalMult;
     const forwardInput = boostActive ? 1.0 : thrustFwd;
 
     _v1.set(0, 0, 0)
@@ -2578,6 +2652,108 @@ export class SpaceAdventureScript extends THREE.Object3D {
     }
   }
 
+  private syncShipDamageVisuals(): void {
+    const parts = this.shipRig.detachableParts;
+    for (let i = 0; i < parts.length; i++) {
+      parts[i].visible = !this.survivalState.hullDamaged || i >= this.survivalState.damageStage;
+    }
+  }
+
+  private updateShipWrecks(dt: number): void {
+    if (this.survivalState.hullDamaged) {
+      const step = tickSurvivalState(this.survivalState, dt);
+      this.survivalState = step.state;
+      this.hud.syncSurvivalHud(this.survivalState);
+      if (Math.random() < 0.22) {
+        _v1.set(1.8, -0.1, 0.2).applyQuaternion(this.shipRig.group.quaternion).add(this.shipPos);
+        this.particles.emitBurst(_v1, 2, 0xff7b38, 2, 9, 0.35, 0.25);
+      }
+      if (step.criticalTick) {
+        this.hud.showBanner('⚠ YEDEK OKSİJEN TÜKENDİ · ACİL ENKAZ VEYA İSTASYON BUL!', 3600);
+        this.sound.playPlayerDamage();
+        this.hud.triggerDamageVignette();
+      }
+      const activeSolar = this.solarSystems[this.state.realm];
+      if (activeSolar && this.shipPos.distanceTo(activeSolar.station.position) < 95) {
+        this.survivalState = {
+          ...this.survivalState,
+          hullDamaged: false,
+          damageStage: 0,
+          salvageCollected: 0,
+          oxygenTimerSec: this.survivalState.maxOxygenSec,
+          malfunctionsSurvived: this.survivalState.malfunctionsSurvived + 1,
+        };
+        this.syncShipDamageVisuals();
+        this.hud.syncSurvivalHud(this.survivalState);
+        this.sound.playDiscoveryChime();
+        this.hud.showBanner(
+          `✓ ${activeSolar.station.name} ACİL ONARIM TAMAMLANDI · GÖVDE %100`,
+          3600,
+        );
+      }
+    }
+
+    const blink = 0.5 + 0.5 * Math.sin(this.elapsedClock * 5.2);
+    for (const wreck of this.shipWrecks) {
+      wreck.rig.group.rotation.y += dt * 0.08;
+      for (let i = 0; i < wreck.rig.debrisPieces.length; i++) {
+        wreck.rig.debrisPieces[i].rotation.x += dt * (0.28 + i * 0.07);
+        wreck.rig.debrisPieces[i].rotation.y += dt * 0.35;
+      }
+      if (!wreck.salvaged) {
+        wreck.rig.beaconMat.color.setHex(blink > 0.45 ? 0xff6b38 : 0x551a0a);
+        const dist = this.shipPos.distanceTo(wreck.position);
+        const scanned =
+          this.scannerActive && this.scannerOrigin.distanceTo(wreck.position) <= this.scannerRadius;
+        if (dist <= 26 || scanned) {
+          wreck.salvaged = true;
+          wreck.rig.beaconMat.color.setHex(0x2ce6a8);
+          this.particles.emitBurst(wreck.position, 24, 0xffaa44, 6, 20, 0.6, 0.48);
+          this.spawnShockwave(wreck.position, 0xff9f40, 16, 0.48);
+          this.sound.playRelicCollect();
+
+          if (this.survivalState.hullDamaged) {
+            const res = applyWreckSalvage(this.survivalState);
+            this.survivalState = res.state;
+            this.syncShipDamageVisuals();
+            this.hud.syncSurvivalHud(this.survivalState);
+            if (res.repairedNow) {
+              this.state = {
+                ...this.state,
+                hp: this.state.maxHp,
+                score: this.state.score + 500,
+                bestScore: Math.max(this.state.bestScore, this.state.score + 500),
+              };
+              this.profile = { ...this.profile, hangar: awardCredits(this.profile.hangar, 200) };
+              this.hud.showBanner(
+                `✓ ${wreck.name} KURTARILDI · GEMİ GÖVDESİ TAMİR EDİLDİ (+500 SKOR · +200 KREDİ)`,
+                4200,
+              );
+              this.sound.speak('Gövde onarımı tamamlandı Kaptan. Tüm sistemler yeniden çevrimiçi.');
+            } else {
+              this.hud.showBanner(
+                `🔧 ${wreck.name} ONARIM PARÇASI (${this.survivalState.salvageCollected}/${this.survivalState.salvageRequired}) · +35s O₂`,
+                3200,
+              );
+            }
+          } else {
+            this.state = {
+              ...this.state,
+              score: this.state.score + 250,
+              bestScore: Math.max(this.state.bestScore, this.state.score + 250),
+            };
+            this.profile = { ...this.profile, hangar: awardCredits(this.profile.hangar, 120) };
+            this.hud.showBanner(
+              `☄ ${wreck.name} KARA KUTUSU KURTARILDI (+250 SKOR · +120 KREDİ)`,
+              3200,
+            );
+          }
+          this.persistProfileAndRun(false);
+        }
+      }
+    }
+  }
+
   private updateWormholeJumpTunnel(dt: number): void {
     if (this.wormholePhase === 'idle') {
       if (this.wormholeJumpTunnel.mesh.visible) {
@@ -2590,27 +2766,83 @@ export class SpaceAdventureScript extends THREE.Object3D {
     this.wormholeJumpTunnel.mesh.visible = true;
     this.wormholeJumpTunnel.material.uniforms.uTime.value = this.elapsedClock;
     this.wormholeJumpTunnel.capMaterial.uniforms.uTime.value = this.elapsedClock;
-    this.wormholeJumpTunnel.mesh.rotation.z += dt * (this.wormholePhase === 'transit' ? 1.85 : 2.8);
+
+    for (const item of this.wormholeJumpTunnel.passingObjects) {
+      item.obj.position.z += item.speed * dt;
+      if (item.obj instanceof THREE.Sprite) {
+        item.obj.material.rotation += item.rotSpeed * dt;
+      } else {
+        item.obj.rotation.x += item.rotSpeed * dt;
+        item.obj.rotation.y += item.rotSpeed * 0.7 * dt;
+      }
+      if (item.obj.position.z > 4) {
+        item.obj.position.z = -114;
+      }
+    }
 
     if (this.wormholePhase === 'transit') {
-      // 100% opaque spacetime tunnel: destination galaxy stays completely hidden until exit!
       this.wormholeJumpTunnel.material.uniforms.uOpacity.value = 1.0;
       this.wormholeJumpTunnel.capMaterial.uniforms.uOpacity.value = 1.0;
-      this.cameraTrauma = Math.max(this.cameraTrauma, 0.24);
+
+      if (
+        this.wormholeMalfunctionPlanned &&
+        !this.wormholeMalfunctionTriggered &&
+        this.wormholeJumpTimer <= 1.25
+      ) {
+        this.wormholeMalfunctionTriggered = true;
+        this.wormholeJumpTunnel.setMalfunctionIntensity(1.0);
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.78);
+        this.sound.playPlayerDamage();
+        this.hud.triggerDamageVignette();
+        this.hud.showBanner(
+          '⚠ SOLUCAN DELİĞİ ARIZASI! ÇEKİM TÜRBÜLANSI — GÖVDE PARÇALANIYOR!',
+          2600,
+        );
+        this.sound.speak(
+          'Kritik uyarı Kaptan! Solucan deliği dengesizleşti. Sağ kanat parçalandı, acil hayatta kalma protokolü devrede!',
+        );
+      }
 
       if (this.wormholeJumpTimer <= 0 && this.pendingWormholeJump) {
         const jump = this.pendingWormholeJump;
         this.pendingWormholeJump = null;
         this.wormholePhase = 'exit';
-        this.wormholeJumpTimer = 0.72;
+        this.wormholeJumpTimer = 0.75;
+        this.wormholeJumpTunnel.setMalfunctionIntensity(0);
 
-        // NOW reveal the new galaxy at the exact moment of exiting the wormhole!
-        this.hud.triggerWarpFlash(jump.portalColorCss);
+        this.hud.triggerWarpFlash(
+          this.wormholeMalfunctionTriggered ? '#ff6b38' : jump.portalColorCss,
+        );
         this.sound.playWarpUnlock();
         this.resetShipToSpawn(22, 34);
         this.buildRealmWorld(jump.targetRealm);
         this.particles.emitBurst(this.shipPos, 36, jump.portalColorHex, 10, 36, 0.78, 0.72);
         this.spawnShockwave(this.shipPos, jump.portalColorHex, 52, 0.85);
+
+        if (this.wormholeMalfunctionTriggered) {
+          this.survivalState = triggerWormholeMalfunction(this.survivalState);
+          this.syncShipDamageVisuals();
+          this.hud.syncSurvivalHud(this.survivalState);
+          this.particles.emitBurst(this.shipPos, 32, 0xff7b38, 8, 28, 0.85, 0.65);
+          this.hud.showBanner(
+            '⚠ ACİL DURUM: GÖVDE HASARLI · HAYATTA KALMAK İÇİN 3 SOS ENKAZ PARÇASI TOPLA!',
+            5200,
+          );
+        } else {
+          const destCfg = getRealmConfig(jump.targetRealm);
+          if (jump.targetRealm === 'andromeda') {
+            this.hud.showBanner(
+              `◈ SOLUCAN DELİĞİ AŞILDI · BİLİNMEYEN GALAKSİ: ${destCfg.name} (GARGANTUA TEKİLLİĞİ)`,
+              4800,
+            );
+          } else {
+            this.hud.showBanner(
+              `◈ SOLUCAN DELİĞİNDEN SAMANYOLU'NA DÖNÜLDÜ: ${destCfg.name}`,
+              3400,
+            );
+          }
+        }
+
         this.hud.syncState(this.state);
         this.renderRadar();
 
@@ -2619,28 +2851,11 @@ export class SpaceAdventureScript extends THREE.Object3D {
           this.camCurrentLook.set(0, 0.6, -12);
           this.runtime.camera.lookAt(this.camCurrentLook);
         }
-
-        const destCfg = getRealmConfig(jump.targetRealm);
-        if (jump.targetRealm === 'andromeda') {
-          this.hud.showBanner(
-            `◈ SOLUCAN DELİĞİ AŞILDI · BİLİNMEYEN GALAKSİ: ${destCfg.name} (GARGANTUA TEKİLLİĞİ)`,
-            4800,
-          );
-          this.sound.speak(
-            'Uyarı Kaptan. Samanyolu dışına çıktık. Bilinmeyen Andromeda Yarığı ve dev kara delik tespit edildi.',
-          );
-        } else {
-          this.hud.showBanner(
-            `◈ SOLUCAN DELİĞİNDEN SAMANYOLU'NA DÖNÜLDÜ: ${destCfg.name}`,
-            3400,
-          );
-        }
       }
       return;
     }
 
-    // Exit phase: smoothly dissolve tunnel walls to reveal the new galaxy ahead
-    const fade = Math.max(0, Math.min(1, this.wormholeJumpTimer / 0.72));
+    const fade = Math.max(0, Math.min(1, this.wormholeJumpTimer / 0.75));
     this.wormholeJumpTunnel.material.uniforms.uOpacity.value = fade;
     this.wormholeJumpTunnel.capMaterial.uniforms.uOpacity.value = fade * fade;
     if (this.wormholeJumpTimer <= 0) {
@@ -3583,10 +3798,15 @@ export class SpaceAdventureScript extends THREE.Object3D {
         portal.targetRealm === 'andromeda' || portal.label.includes('SOLUCAN');
 
       if (isWormholeJump) {
-        this.warpCooldown = 4.2;
-        this.cameraTrauma = 0.42;
+        this.warpCooldown = 4.6;
+        this.cameraTrauma = 0.22;
         this.wormholePhase = 'transit';
-        this.wormholeJumpTimer = 2.6;
+        this.wormholeJumpTimer = 3.1;
+        this.wormholeMalfunctionTriggered = false;
+        this.wormholeMalfunctionPlanned =
+          portal.targetRealm === 'andromeda' &&
+          (this.survivalState.malfunctionsSurvived === 0 || Math.random() < 0.45);
+        this.wormholeJumpTunnel.setMalfunctionIntensity(0);
         this.pendingWormholeJump = {
           targetRealm: portal.targetRealm,
           portalColorCss: portal.colorCss,
@@ -3601,9 +3821,9 @@ export class SpaceAdventureScript extends THREE.Object3D {
         this.sound.playWarpUnlock();
         this.hud.showBanner(
           portal.targetRealm === 'andromeda'
-            ? '◈ SOLUCAN DELİĞİNE GİRİLDİ · BİLİNMEYEN GALAKSİYE SIÇRAMA...'
-            : '◈ SOLUCAN DELİĞİNE GİRİLDİ · SAMANYOLU ROTASI HESAPLANIYOR...',
-          2500,
+            ? '◈ GALAKSİLER ARASI KORİDOR · BİLİNMEYEN UZAYA GEÇİLİYOR...'
+            : '◈ GALAKSİLER ARASI KORİDOR · SAMANYOLU ROTASI HESAPLANIYOR...',
+          2400,
         );
         return;
       }
@@ -3843,6 +4063,17 @@ export class SpaceAdventureScript extends THREE.Object3D {
       });
     }
 
+    for (const wreck of this.shipWrecks) {
+      if (wreck.salvaged) continue;
+      this.radarBlips.push({
+        dx: wreck.position.x - this.shipPos.x,
+        dy: wreck.position.y - this.shipPos.y,
+        dz: wreck.position.z - this.shipPos.z,
+        kind: 'wonder',
+        color: '#ff6b38',
+      });
+    }
+
     for (const r of this.relics) {
       if (r.collected) continue;
       this.radarBlips.push({
@@ -3977,6 +4208,22 @@ export class SpaceAdventureScript extends THREE.Object3D {
         colorCss: hexToCss(w.def.colorHex),
         visited: false,
         subtitle: 'Kozmik Anıt',
+      });
+    }
+
+    for (const wreck of this.shipWrecks) {
+      if (wreck.salvaged) continue;
+      nodes.push({
+        id: wreck.id,
+        name: wreck.name,
+        kind: 'wonder',
+        x: wreck.position.x,
+        y: wreck.position.y,
+        z: wreck.position.z,
+        radius: 42,
+        colorCss: '#ff6b38',
+        visited: false,
+        subtitle: this.survivalState.hullDamaged ? 'SOS Enkaz · Onarım Parçası' : 'SOS Gemi Enkazı · Ganimet',
       });
     }
 

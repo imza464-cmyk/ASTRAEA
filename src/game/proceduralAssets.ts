@@ -18,6 +18,7 @@ export interface PlayerShipRig {
   shieldShell: THREE.Mesh;
   glowMaterial: THREE.MeshStandardMaterial;
   hullMaterials: THREE.MeshStandardMaterial[];
+  detachableParts: THREE.Object3D[];
   muzzleLeft: THREE.Vector3;
   muzzleRight: THREE.Vector3;
 }
@@ -1588,24 +1589,28 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
   group.add(engineLight);
 
   // 8. Twin Wingtip Heavy Scanner / Plasma Rail-Cannons with gold accelerator coils
+  const detachableParts: THREE.Object3D[] = [];
   const barrelGeo = new THREE.CylinderGeometry(0.065, 0.095, 1.55, 10);
   barrelGeo.rotateX(Math.PI / 2);
   for (const side of [-1, 1]) {
+    const podGroup = new THREE.Group();
     const housing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.92), darkTitaniumMat);
     housing.position.set(side * 3.15, -0.02, 0.92);
-    group.add(housing);
+    podGroup.add(housing);
 
     const barrel = new THREE.Mesh(barrelGeo, alloyArmorMat);
     barrel.position.set(side * 3.15, -0.02, 0.25);
-    group.add(barrel);
+    podGroup.add(barrel);
 
     const coil = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.025, 8, 14), goldAlloyMat);
     coil.position.set(side * 3.15, -0.02, -0.15);
-    group.add(coil);
+    podGroup.add(coil);
 
     const emitter = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), cyanGlowMat);
     emitter.position.set(side * 3.15, -0.02, -0.55);
-    group.add(emitter);
+    podGroup.add(emitter);
+    group.add(podGroup);
+    if (side === 1) detachableParts.push(podGroup);
   }
 
   // 9. Wingtip navigation strobes (red port / emerald starboard) & forward sensor canards
@@ -1622,6 +1627,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
   );
   starboardLight.position.set(3.45, 0.04, 1.02);
   group.add(starboardLight);
+  detachableParts.push(starboardLight);
 
   for (const side of [-1, 1]) {
     const canard = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.055, 0.36), alloyArmorMat);
@@ -1629,6 +1635,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
     canard.rotation.y = side * -0.35;
     canard.rotation.z = side * 0.08;
     group.add(canard);
+    if (side === 1) detachableParts.push(canard);
   }
 
   // 10. Energy deflector shield ellipsoid
@@ -1655,6 +1662,7 @@ export function createPlayerStarship(hullBump: THREE.CanvasTexture): PlayerShipR
     shieldShell,
     glowMaterial: cyanGlowMat,
     hullMaterials: [ceramicHullMat, alloyArmorMat, goldAlloyMat],
+    detachableParts,
     muzzleLeft: new THREE.Vector3(-3.15, -0.02, -0.6),
     muzzleRight: new THREE.Vector3(3.15, -0.02, -0.6),
   };
@@ -3331,22 +3339,83 @@ export function createAlienEnemyMesh(
   };
 }
 
+export interface PassingGalaxyItem {
+  obj: THREE.Object3D;
+  speed: number;
+  rotSpeed: number;
+  baseRadius: number;
+  angle: number;
+}
+
 export interface WormholeJumpTunnelRig {
   mesh: THREE.Group;
   material: THREE.ShaderMaterial;
   capMaterial: THREE.ShaderMaterial;
+  passingObjects: PassingGalaxyItem[];
+  setMalfunctionIntensity: (v: number) => void;
+}
+
+function createSpiralGalaxyTexture(coreHex: string, armHex: string, seedOffset: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    ctx.clearRect(0, 0, size, size);
+
+    // Soft outer galactic halo
+    const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 0.46);
+    halo.addColorStop(0.0, coreHex);
+    halo.addColorStop(0.24, armHex);
+    halo.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.46, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp spiral arms composed of tiny star clusters
+    let s = (7713 + seedOffset * 541) >>> 0;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const arms = 2 + (seedOffset % 2);
+    for (let i = 0; i < 260; i++) {
+      const arm = i % arms;
+      const frac = Math.pow(rand(), 0.72);
+      const r = 6 + frac * (size * 0.42);
+      const theta = arm * ((Math.PI * 2) / arms) + frac * 4.2 + (rand() - 0.5) * 0.55;
+      const x = cx + Math.cos(theta) * r;
+      const y = cy + Math.sin(theta) * r * 0.62;
+      const starR = 0.7 + (1 - frac) * 1.9;
+      ctx.fillStyle = i % 5 === 0 ? '#ffffff' : coreHex;
+      ctx.globalAlpha = 0.35 + (1 - frac) * 0.6;
+      ctx.beginPath();
+      ctx.arc(x, y, starR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /**
- * Fully opaque curved 3D Einstein-Rosen Wormhole hyper-tunnel + sealed vortex end-cap
- * attached to the camera. Blocks 100% of the outside universe during transit while
- * keeping the closer 3D cockpit interior visible in front of the tunnel walls.
+ * Calm, cinematic, eye-friendly intergalactic Wormhole transit corridor:
+ * opaque deep-cosmos enclosure with passing spiral galaxies, soft nebula dust,
+ * and drifting ancient shipwreck silhouettes flying past the cockpit window
+ * (zero harsh hypnotic stripes) while blocking 100% of the outside universe.
  */
 export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
   const group = new THREE.Group();
   group.name = 'WormholeJumpTunnel';
 
-  const geo = new THREE.CylinderGeometry(5.6, 3.2, 126, 48, 28, true);
+  // Calm deep-void opaque enclosure cylinder (blocks outside scene cleanly without eye strain)
+  const geo = new THREE.CylinderGeometry(16, 12, 130, 32, 1, true);
   geo.rotateX(Math.PI * 0.5);
   geo.translate(0, 0, -58);
 
@@ -3359,47 +3428,35 @@ export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: 1 },
-      uColorA: { value: new THREE.Color(0x00e5c8) },
-      uColorB: { value: new THREE.Color(0x8e44ff) },
+      uMalfunction: { value: 0 },
     },
     vertexShader: /* glsl */ `
-      uniform float uTime;
       varying vec2 vUv;
       varying float vDepth;
       void main() {
         vUv = uv;
-        vec3 p = position;
-        float d = clamp(-p.z / 120.0, 0.0, 1.0);
-        vDepth = d;
-        // Organic curved spacetime bend down the length of the wormhole
-        p.x += sin(d * 5.2 - uTime * 3.2) * d * d * 4.2;
-        p.y += cos(d * 4.4 - uTime * 2.6) * d * d * 3.1;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        vDepth = clamp(-position.z / 120.0, 0.0, 1.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uOpacity;
-      uniform vec3 uColorA;
-      uniform vec3 uColorB;
+      uniform float uMalfunction;
       varying vec2 vUv;
       varying float vDepth;
       void main() {
         float ang = vUv.x * 6.2831853;
-        float flow = vUv.y * 18.0 - uTime * 11.5;
-        float spiralA = 0.5 + 0.5 * sin(ang * 7.0 + flow);
-        float spiralB = 0.5 + 0.5 * sin(ang * 13.0 - flow * 1.35 + vDepth * 9.0);
-        float streaks = pow(0.5 + 0.5 * sin(ang * 26.0 + vDepth * 24.0 - uTime * 16.0), 3.0);
-        float pulseRings = smoothstep(0.76, 0.99, 0.5 + 0.5 * sin(vDepth * 34.0 - uTime * 15.0));
-
-        // Deep opaque space-void base so outside stars/planets NEVER bleed through
-        vec3 baseVoid = vec3(0.015, 0.025, 0.075);
-        vec3 energy = mix(uColorA, uColorB, spiralA * 0.7 + spiralB * 0.3);
-        vec3 col = baseVoid + energy * (0.34 + 0.52 * spiralA * spiralB);
-        col += vec3(0.78, 0.96, 1.0) * (streaks * 0.48 + pulseRings * 0.42);
-        // Bright singularity core pull at the far end of the tunnel
-        col = mix(col, vec3(0.82, 0.98, 1.0), smoothstep(0.78, 1.0, vDepth) * 0.72);
-
+        // Very soft, slow-breathing deep intergalactic nebula haze (no hypnotic stripes)
+        float hazeA = 0.5 + 0.5 * sin(ang * 2.0 + vDepth * 3.0 - uTime * 0.9);
+        float hazeB = 0.5 + 0.5 * cos(ang * 3.0 - vDepth * 4.0 - uTime * 0.6);
+        vec3 deepSpace = vec3(0.014, 0.022, 0.055);
+        vec3 nebCool = vec3(0.04, 0.14, 0.24) * hazeA * 0.65;
+        vec3 nebWarm = vec3(0.14, 0.05, 0.22) * hazeB * 0.55;
+        vec3 alertRed = vec3(0.38, 0.06, 0.04) * uMalfunction * (0.55 + 0.45 * sin(uTime * 16.0));
+        vec3 col = deepSpace + nebCool + nebWarm + alertRed;
+        // Gentle luminous horizon pull at the far end
+        col += vec3(0.12, 0.34, 0.46) * smoothstep(0.68, 1.0, vDepth) * 0.65;
         gl_FragColor = vec4(col, clamp(uOpacity, 0.0, 1.0));
       }
     `,
@@ -3409,8 +3466,8 @@ export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
   wallMesh.frustumCulled = false;
   group.add(wallMesh);
 
-  // Sealed glowing vortex end-cap closing the far mouth of the tunnel
-  const capGeo = new THREE.CircleGeometry(9.5, 36);
+  // Sealed soft distant cosmic horizon end-cap (no harsh white strobe)
+  const capGeo = new THREE.CircleGeometry(15, 32);
   const capMaterial = new THREE.ShaderMaterial({
     transparent: true,
     side: THREE.DoubleSide,
@@ -3420,8 +3477,7 @@ export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: 1 },
-      uColorA: { value: new THREE.Color(0x00f5d4) },
-      uColorB: { value: new THREE.Color(0xb05cff) },
+      uMalfunction: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -3433,14 +3489,12 @@ export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uOpacity;
-      uniform vec3 uColorA;
-      uniform vec3 uColorB;
+      uniform float uMalfunction;
       varying vec2 vUv;
       void main() {
         float r = length(vUv);
-        float a = atan(vUv.y, vUv.x);
-        float swirl = 0.5 + 0.5 * sin(a * 6.0 - uTime * 9.0 + r * 14.0);
-        vec3 col = mix(vec3(0.92, 0.99, 1.0), mix(uColorA, uColorB, swirl), smoothstep(0.05, 0.85, r));
+        vec3 centerGlow = mix(vec3(0.22, 0.68, 0.78), vec3(0.85, 0.26, 0.18), uMalfunction);
+        vec3 col = mix(centerGlow, vec3(0.015, 0.025, 0.06), smoothstep(0.04, 0.85, r));
         gl_FragColor = vec4(col, clamp(uOpacity, 0.0, 1.0));
       }
     `,
@@ -3450,6 +3504,173 @@ export function createWormholeJumpTunnel(): WormholeJumpTunnelRig {
   capMesh.frustumCulled = false;
   group.add(capMesh);
 
+  // Passing Spiral Galaxies gliding smoothly past the cockpit
+  const passingObjects: PassingGalaxyItem[] = [];
+  const galaxyTexes = [
+    createSpiralGalaxyTexture('rgba(255, 240, 200, 0.95)', 'rgba(80, 175, 255, 0.48)', 1),
+    createSpiralGalaxyTexture('rgba(210, 255, 245, 0.95)', 'rgba(44, 230, 180, 0.45)', 2),
+    createSpiralGalaxyTexture('rgba(255, 215, 248, 0.95)', 'rgba(182, 92, 255, 0.46)', 3),
+    createSpiralGalaxyTexture('rgba(255, 232, 185, 0.95)', 'rgba(255, 132, 72, 0.44)', 4),
+  ];
+
+  let seed = 4812;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let i = 0; i < 18; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: galaxyTexes[i % galaxyTexes.length],
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    const angle = (i / 18) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+    const baseRadius = 5.4 + rand() * 5.8;
+    const z = -10 - rand() * 105;
+    const sc = 4.2 + rand() * 6.5;
+    sprite.position.set(Math.cos(angle) * baseRadius, Math.sin(angle) * baseRadius, z);
+    sprite.scale.set(sc * 1.35, sc, 1);
+    mat.rotation = rand() * Math.PI * 2;
+    sprite.frustumCulled = false;
+    group.add(sprite);
+    passingObjects.push({
+      obj: sprite,
+      speed: 36 + rand() * 26,
+      rotSpeed: (rand() - 0.5) * 0.35,
+      baseRadius,
+      angle,
+    });
+  }
+
+  // Drifting ancient broken ship debris silhouettes passing inside the intergalactic void
+  const debrisMat = new THREE.MeshStandardMaterial({
+    color: 0x3a465e,
+    roughness: 0.72,
+    metalness: 0.55,
+    emissive: 0x160a08,
+  });
+  const debrisGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6238 });
+  for (let i = 0; i < 6; i++) {
+    const hull = new THREE.Group();
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.25, 2.8), debrisMat);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.1, 1.4), debrisMat);
+    fin.position.set(0.6, 0.45, 0.3);
+    fin.rotation.z = 0.4;
+    const spark = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), debrisGlowMat);
+    spark.position.set(-0.5, 0.1, -0.9);
+    hull.add(plate, fin, spark);
+
+    const angle = rand() * Math.PI * 2;
+    const baseRadius = 4.8 + rand() * 4.4;
+    const z = -18 - rand() * 95;
+    hull.position.set(Math.cos(angle) * baseRadius, Math.sin(angle) * baseRadius, z);
+    hull.rotation.set(rand() * 6, rand() * 6, rand() * 6);
+    hull.frustumCulled = false;
+    group.add(hull);
+    passingObjects.push({
+      obj: hull,
+      speed: 48 + rand() * 24,
+      rotSpeed: (rand() - 0.5) * 1.4,
+      baseRadius,
+      angle,
+    });
+  }
+
   group.visible = false;
-  return { mesh: group, material, capMaterial };
+  return {
+    mesh: group,
+    material,
+    capMaterial,
+    passingObjects,
+    setMalfunctionIntensity: (v: number) => {
+      material.uniforms.uMalfunction.value = v;
+      capMaterial.uniforms.uMalfunction.value = v;
+    },
+  };
+}
+
+export interface ShipWreckRig {
+  group: THREE.Group;
+  beaconLight: THREE.Mesh;
+  beaconMat: THREE.MeshBasicMaterial;
+  debrisPieces: THREE.Object3D[];
+}
+
+/**
+ * Builds an explorable 3D derelict starship wreck floating in deep space:
+ * split scorched fuselage, sheared wing, drifting hull plates, and a blinking SOS beacon.
+ */
+export function createShipWreckMesh(hullBump: THREE.CanvasTexture, seed = 1): ShipWreckRig {
+  const group = new THREE.Group();
+  group.name = `ShipWreck_${seed}`;
+
+  const scorchedMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4558,
+    bumpMap: hullBump,
+    bumpScale: 0.05,
+    roughness: 0.78,
+    metalness: 0.62,
+  });
+  const charredMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1e29,
+    roughness: 0.9,
+    metalness: 0.35,
+  });
+  const beaconMat = new THREE.MeshBasicMaterial({
+    color: 0xff6b38,
+  });
+
+  // Front broken hull half
+  const frontHull = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 9.5), scorchedMat);
+  frontHull.position.set(-1.8, 0.4, -3.2);
+  frontHull.rotation.set(0.18, 0.25, -0.32);
+  group.add(frontHull);
+
+  // Rear sheared engine section tilted away
+  const rearHull = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.8, 7.6, 10), charredMat);
+  rearHull.rotation.x = Math.PI * 0.5;
+  rearHull.position.set(3.4, -1.1, 4.6);
+  rearHull.rotation.z = 0.55;
+  group.add(rearHull);
+
+  // Torn wing slab
+  const tornWing = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.45, 3.4), scorchedMat);
+  tornWing.position.set(-5.8, -0.8, -1.2);
+  tornWing.rotation.set(0.28, -0.2, 0.45);
+  group.add(tornWing);
+
+  // Blinking SOS emergency salvage beacon + halo
+  const beaconLight = new THREE.Mesh(new THREE.SphereGeometry(0.85, 12, 10), beaconMat);
+  beaconLight.position.set(-0.8, 2.4, -2.5);
+  group.add(beaconLight);
+
+  const salvageRing = new THREE.Mesh(
+    new THREE.TorusGeometry(6.8, 0.14, 8, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0xff9f40,
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  salvageRing.rotation.x = Math.PI * 0.5;
+  group.add(salvageRing);
+
+  // Drifting loose armor plates orbiting the wreck
+  const debrisPieces: THREE.Object3D[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + seed;
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.28, 1.8), scorchedMat);
+    plate.position.set(Math.cos(a) * 8.5, (i % 2 === 0 ? 1 : -1) * 2.2, Math.sin(a) * 8.5);
+    plate.rotation.set(i * 0.7, i * 1.1, i * 0.5);
+    group.add(plate);
+    debrisPieces.push(plate);
+  }
+
+  return { group, beaconLight, beaconMat, debrisPieces };
 }
