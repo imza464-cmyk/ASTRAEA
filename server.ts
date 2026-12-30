@@ -18,6 +18,15 @@ import {
 } from './src/server/odysseyGuards.ts';
 
 import { LiveUniverseStore } from './src/server/liveUniverseStore.ts';
+import {
+  DEFAULT_TELEGRAM_MINI_APP_URL,
+  DEFAULT_TELEGRAM_SITE_URL,
+  configureTelegramBotUI,
+  handleTelegramUpdate,
+  startTelegramPolling,
+  verifyTelegramWebhookSecret,
+  type TelegramBotConfig,
+} from './src/server/telegramBot.ts';
 import type { RealmId } from './src/game/spaceRules.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -27,6 +36,17 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
+
+const TELEGRAM_BOT_TOKEN = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
+const TELEGRAM_BOT_CONFIG: TelegramBotConfig | null = TELEGRAM_BOT_TOKEN
+  ? {
+      token: TELEGRAM_BOT_TOKEN,
+      miniAppUrl: (process.env.TELEGRAM_MINI_APP_URL ?? '').trim() || DEFAULT_TELEGRAM_MINI_APP_URL,
+      siteUrl: (process.env.TELEGRAM_SITE_URL ?? '').trim() || DEFAULT_TELEGRAM_SITE_URL,
+      webhookUrl: (process.env.TELEGRAM_WEBHOOK_URL ?? '').trim() || undefined,
+      webhookSecret: (process.env.TELEGRAM_WEBHOOK_SECRET ?? '').trim() || undefined,
+    }
+  : null;
 const universeStore = new LiveUniverseStore(path.resolve(__dirname, 'data', 'universe.json'));
 const leaderboardLimiter = new SlidingWindowRateLimiter(12, 60_000);
 const globalLeaderboardLimiter = new SlidingWindowRateLimiter(60, 60_000, 4);
@@ -285,11 +305,30 @@ async function createApp(): Promise<express.Express> {
   app.get('/api/odyssey/status', (_req: Request, res: Response) => {
     res.json({
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      telegramBotConfigured: Boolean(TELEGRAM_BOT_CONFIG),
       model: GEMINI_MODEL,
       fallbackModel: FALLBACK_GEMINI_MODEL,
       leaderboardEnabled: true,
       beaconsEnabled: true,
     });
+  });
+
+  app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
+    if (!TELEGRAM_BOT_CONFIG) {
+      res.status(503).json({ ok: false, error: 'TELEGRAM_BOT_TOKEN tanımlı değil.' });
+      return;
+    }
+    const secretHeader = req.headers['x-telegram-bot-api-secret-token'];
+    if (!verifyTelegramWebhookSecret(secretHeader, TELEGRAM_BOT_CONFIG.webhookSecret)) {
+      res.status(403).json({ ok: false, error: 'Geçersiz Telegram webhook imzası.' });
+      return;
+    }
+    try {
+      await handleTelegramUpdate(req.body, TELEGRAM_BOT_CONFIG);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ ok: false });
+    }
   });
 
   app.get('/api/odyssey/leaderboard', (req: Request, res: Response) => {
@@ -626,6 +665,22 @@ createApp()
   .then((app) => {
     app.listen(PORT, HOST, () => {
       console.log(`ASTRAEA Odyssey server listening on http://${HOST}:${PORT}`);
+      if (TELEGRAM_BOT_CONFIG) {
+        void configureTelegramBotUI(TELEGRAM_BOT_CONFIG)
+          .then((r) => {
+            console.log(
+              `Telegram Bot UI synced (menu=${r.menuOk}, commands=${r.commandsOk}${
+                r.webhookOk !== undefined ? `, webhook=${r.webhookOk}` : ''
+              })`,
+            );
+          })
+          .catch(() => {});
+        const pollingDisabled = process.env.TELEGRAM_BOT_POLLING === 'false';
+        if (!TELEGRAM_BOT_CONFIG.webhookUrl && !pollingDisabled) {
+          startTelegramPolling(TELEGRAM_BOT_CONFIG);
+          console.log('Telegram Bot /start long-polling active');
+        }
+      }
     });
   })
   .catch((err) => {
